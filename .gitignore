@@ -1,0 +1,71 @@
+# Story files (private)
+GameStory.md
+GameStory_original.md
+
+# The prompts for the portrait pictures (private)
+NewArt/PortraitPrompts.md
+
+# Old things: backups and pictures that are no longer used
+# (old portraits, old sprites and test pictures are in Saved/, which is ignored below)
+[Oo]ld*/
+[Bb]ackup*/
+*_old.*
+*_backup.*
+*_before.*
+*_before_*.*
+*_original.*
+*.old
+*.orig
+# old imported copies of the characters: the game uses the .png files
+Content/ProtoData/Art/*.uasset
+# old README pictures
+Docs/boss_fight.png
+Docs/menu.png
+Docs/party_sprites.png
+Docs/portraits.png
+
+# Made by Unreal: it builds these again by itself
+Binaries/
+Intermediate/
+DerivedDataCache/
+Saved/
+*.log
+
+# Packaged game
+Releases/
+StagedBuilds/
+*.pak
+*.ucas
+*.utoc
+
+# Project files: right-click the .uproject > Generate Visual Studio project files
+*.sln
+*.slnx
+*.vcxproj
+*.vcxproj.*
+*.xcodeproj/
+*.xcworkspace/
+
+# Editor settings on this computer
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.VC.db
+*.opendb
+
+# Signing keys: never share these
+*.keystore
+*.jks
+*.pfx
+*.p12
+*.mobileprovision
+
+# Windows and macOS
+Thumbs.db
+desktop.ini
+.DS_Store
+*.tmp
+*.bak
+*~
