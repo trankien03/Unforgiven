@@ -4,7 +4,7 @@ A turn-based combat prototype for Unreal Engine 5.9.
 
 ## How to run
 
-![The main menu with the 9 stages](Docs/main_menu.png)
+![The main menu with the 9 stages](Docs/main_menu.webp)
 
 You need Windows, Unreal Engine 5.9, and Visual Studio 2022 with the **Game development with C++** workload. Keep the project in a short path like `C:\Games\Unforgiven`, because the build fails when paths get longer than 260 characters.
 
@@ -57,7 +57,7 @@ Then pick one of the 9 stages in the main menu.
 
 ### Turns and Edge
 
-![Wren hits a weakness and gets a red flickering Edge. The bar at the top is the turn order](Docs/edge.png)
+![Wren hits a weakness and gets a red flickering Edge. The bar at the top is the turn order](Docs/edge.webp)
 
 Everyone takes turns on one timeline, and faster fighters act more often. The bar at the top shows the next 10 turns.
 
@@ -77,7 +77,7 @@ Each action spends 1 **Edge**. When your Edge runs out, your turn ends. A charac
 
 ### Actions
 
-![The action menu, the party cards and the card of the selected action](Docs/actions.png)
+![The action menu, the party cards and the card of the selected action](Docs/actions.webp)
 
 | Action | What it does |
 |---|---|
@@ -94,7 +94,7 @@ Every action except Defend and Pass takes the same time. Small, Normal, Heavy an
 
 ### Damage
 
-![Grey hits Oilmaw with Light. It is weak to Light, so the hits do more damage](Docs/damage.png)
+![Grey hits Oilmaw with Light. It is weak to Light, so the hits do more damage](Docs/damage.webp)
 
 - **Types:** Slash, Pierce, Blunt, Fire, Ice, Electric, Wind, Light, Dark and Primordial.
 - A target can be weak to a type, resist it, block it, drain it or repel it. You find out by hitting it.
@@ -104,25 +104,25 @@ Every action except Defend and Pass takes the same time. Small, Normal, Heavy an
 
 ### Guard and Break
 
-![The last Guard shield is gone: BREAK! The hits after it do more damage](Docs/break.png)
+![The last Guard shield is gone: BREAK! The hits after it do more damage](Docs/break.webp)
 
 The shields on an enemy are its **Guard**. A hit on a weakness removes 1, and Blunt removes 2. At 0 the enemy is **Broken**: it takes 50% more damage, loses its next turn, and any attack it was charging is cancelled.
 
 ### Poise
 
-![Isel dodges the wolf's second hit (MISS) and gains Poise](Docs/poise.png)
+![Isel dodges the wolf's second hit (MISS) and gains Poise](Docs/poise.webp)
 
 Hitting a weakness, dodging, or blocking an attack gives a 75% chance of **Poise**. It adds 50% Evade, and your next attack is a sure critical hit. Party members, elites and bosses can have it.
 
 ### Big enemy attacks
 
-![The Storm Seraph is charging. Its red plate says what comes next](Docs/charging.png)
+![The Storm Seraph is charging. Its red plate says what comes next](Docs/charging.webp)
 
 When a boss shows **CHARGING**, or an enemy uses **Empower**, a huge hit comes next. Defend, or Break the enemy to stop it.
 
 ### Skills
 
-![Isel's 8 skills, and the card of the selected one](Docs/skills.png)
+![Isel's 8 skills, and the card of the selected one](Docs/skills.webp)
 
 - Each character has 8 skill slots, and passive skills use a slot too. The game fills the slots by itself.
 - **Unique** skills unlock from Lv 61. The final ones work once per battle.
@@ -130,7 +130,7 @@ When a boss shows **CHARGING**, or an enemy uses **Empower**, a huge hit comes n
 
 ### Stages
 
-![All 9 stages, 1 to 9 from left to right, top to bottom](Docs/stages.png)
+![All 9 stages, 1 to 9 from left to right, top to bottom](Docs/stages.webp)
 
 | Stage | Enemy | Special rule |
 |---|---|---|
@@ -150,7 +150,7 @@ You lose when your own party falls. In stages 4 and 5 a guest, Grey, fights by h
 
 The project has one map, `Content/Maps/Battle`, and it opens by itself. It holds one actor, **BattleStage**, which controls how the fights look.
 
-![The map in the editor](Docs/editor.png)
+![The map in the editor](Docs/editor.webp)
 
 1. Click a fighter in the viewport, or **BattleStage** in the Outliner.
 2. Drag a blue diamond to move a fighter, or change a setting in the Details panel.

@@ -19,8 +19,8 @@ NewArt/PortraitPrompts.md
 # old imported copies of the characters: the game uses the .png files
 Content/ProtoData/Art/*.uasset
 # old README pictures
-Docs/boss_fight.png
-Docs/menu.png
+Docs/boss_fight.webp
+Docs/menu.webp
 Docs/party_sprites.png
 Docs/portraits.png
 
