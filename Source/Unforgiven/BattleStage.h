@@ -76,7 +76,7 @@ public:
 	bool bShowTurnOrder = true;
 	UPROPERTY(EditAnywhere, Category = "4 Battle screen")
 	bool bShowBattleLog = true;
-	/** How big the fighters are. At 0.75 every pixel of the drawing is exactly 3 screen pixels in a 1920 x 1080 window, at 1 it is 4. */
+	/** How big the fighters are. At 0.75 every pixel of a tall fighter is exactly 1 screen pixel in a 1920 x 1080 window. */
 	UPROPERTY(EditAnywhere, Category = "4 Battle screen", meta = (ClampMin = 0.25, ClampMax = 2))
 	float FighterSize = 0.75f;
 	UPROPERTY(EditAnywhere, Category = "4 Battle screen")
@@ -133,6 +133,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "6 Pictures and fonts")
 	TObjectPtr<UFont> BoldFont;
 
+	/** A frame with more rows than this holds a tall fighter with small pixels. */
+	static constexpr int32 TallFrame = 340;
+	/** Layout units per drawn pixel at FighterSize 1, from the height of one frame. Small monsters are drawn a third bigger than the giants. */
+	static float UnitsPerPixel(float FrameHigh, bool bPerson, bool bEnemy) { return FrameHigh > TallFrame ? 8.f / 9.f : 4.f / 3.f * (bPerson ? (bEnemy ? 1.5f : 1.f) : FrameHigh <= 300.f ? 4.f / 3.f : 1.f); }
 	/** A spot in the 1280 x 720 layout (Y down). If the list is too short, the built-in spots are used. */
 	static FVector2D ToLayout(const FVector& Spot) { return FVector2D(Spot.X + 640.0, 360.0 - Spot.Z); }
 	static FVector FromLayout(double X, double Y) { return FVector(X - 640.0, 0.0, 360.0 - Y); }

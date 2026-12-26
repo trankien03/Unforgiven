@@ -31,7 +31,7 @@ UTexture2D* ABattleGameMode::OwnPicture(const FString& Name) const
 bool ABattleGameMode::IsPixelArt(const FString& Name) const
 {
 	const UTexture2D* Own = OwnPicture(Name);
-	return Own ? Own->GetSurfaceHeight() <= (Name.StartsWith(TEXT("Anim/")) ? 2100 : 400) : PixelArt.Contains(Name);
+	return Own ? (Name.StartsWith(TEXT("Anim/")) || Own->GetSurfaceHeight() <= 400) : PixelArt.Contains(Name);
 }
 
 // =============================================================================================

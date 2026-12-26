@@ -48,6 +48,7 @@ public:
 		float Age = 0.f;             // below 0: still on its way
 		int32 Seed = 0;
 		int32 From = INDEX_NONE;     // who cast it: magic flies from there to Fx.Unit
+		int32 Act = 0;               // the same number for everything one skill did
 	};
 	static constexpr float FlightSeconds = 0.24f;   // how long a spell flies
 
@@ -56,7 +57,23 @@ public:
 	{
 		float Act = 10.f, Hurt = 10.f;
 		bool bWeapon = true;
+		FString Skill;   // which skill is played, see FSkillShow
 	};
+
+	/** How one skill looks: ProtoData/skill_anims.json, with its pictures in ProtoData/Fx/skills. */
+	struct FSkillShow
+	{
+		TArray<int32> Frames;     // the pictures of the user, in this order
+		TArray<float> Seconds;    // how long each one stays
+		float Hit = 0.3f;         // when the blow lands
+		float Life = 0.85f;       // how long the effect plays
+		FString Move;             // how the user travels: dash, leap, blink ...
+		bool bAll = false;        // one big picture over the whole group
+		bool bFly = false;        // a spell flies there first
+		float Length() const { float Sum = 0.f; for (const float One : Seconds) { Sum += One; } return Sum; }
+	};
+	TMap<FString, FSkillShow> Shows;
+	void LoadSkillSheet(const FString& Id);   // when a skill is used for the first time in a fight
 
 	/** The band across the screen with the big picture and the skill's name. */
 	struct FCutIn
@@ -141,9 +158,16 @@ public:
 	UTexture2D* Picture(const FString& Name, float PixelsTall = 0.f) const { return Sized(Name, PixelsTall); }
 	/** Small pictures are pixel art: they are drawn at PixelSize layout units per pixel, with hard edges. */
 	bool IsPixelArt(const FString& Name) const;
-	/** How many texture pixels one pixel of the artwork has: 2 for files (they are doubled), 3 for portraits, 1 for your own textures. */
-	float TexelsPerPixel(const FString& Name) const { return OwnPicture(Name) ? 1.f : Name.StartsWith(TEXT("Bust/")) ? 3.f : 2.f; }
+	/** How many texture pixels one pixel of the artwork has: 2 for files (they are doubled), 3 for portraits, 1 for tall fighters and for your own textures. */
+	float TexelsPerPixel(const FString& Name) const { return OwnPicture(Name) || Fine.Contains(Name) ? 1.f : Name.StartsWith(TEXT("Bust/")) ? 3.f : 2.f; }
 	TSet<FString> PixelArt;
+	TSet<FString> Fine;   // sheets with tall fighters
+	bool IsTall(const FString& Sheet) const;
+	TMap<FString, FVector2D> UsedSize;   // "thornmother": how many pixels of its picture are painted
+	/** The size of one drawn pixel of a fighter, in layout units. */
+	float UnitsPerPixel(const FCombatant& Unit) const;
+	/** Lines in one column of the menu. Lists with more than 5 lines get two columns. */
+	int32 MenuRows(int32 Size) const;
 	static constexpr float PixelSize = 4.f / 3.f;   // exactly 2 screen pixels in a 1920 x 1080 window
 	/** The same for a portrait. One with fewer rows gets bigger pixels (2, 3, 4... on that screen), so all portraits are about equally high. */
 	static float PortraitPixel(float Rows) { return FMath::Max(1.f, FMath::RoundToFloat(688.f / Rows)) / 1.5f; }
@@ -173,6 +197,7 @@ private:
 	bool LoadPicture(const FString& File, const FString& Name, int32 PixelArtHeight);
 	void LoadSheets();   // the animations of the units in this fight
 	void LoadFaces();
+	void LoadShows();
 	void PlayActs();   // starts the animation of the last skill
 	void LoadFonts();
 	UTexture2D* Sized(const FString& Name, float PixelsTall) const;
@@ -202,6 +227,13 @@ private:
 	bool bMouseReady = false;
 	bool bMenuTest = false;
 	bool bShotMain = false;
+public:
+	FString TestSkill;       // screenshots: this skill, stopped at TestTime seconds
+	float TestTime = 0.f;
+	void ShowTestSkill();
+	int32 TestFrame = -1;   // screenshots: every fighter shows this frame
+	bool bFieldOnly = false;   // screenshots: no panels
+private:
 	void HandleGlobalKeys(const APlayerController* PC);
 	void HandleMenuKeys(const APlayerController* PC);
 	void Confirm();
@@ -280,6 +312,7 @@ private:
 	void DrawTopBar();
 	void DrawEnemyPlates();
 	void DrawPartyPanel();
+	void DrawActorPanel();
 	void DrawMenu();
 	void DrawLog();
 	bool DrawSkillCard();
@@ -298,6 +331,8 @@ private:
 	void DrawEffects();
 	void DrawEffect(const ABattleGameMode::FEffect& Effect);
 
+	static constexpr float BottomY = 528.f;   // the row of panels at the bottom; the field is above it
+	static constexpr float BottomH = 172.f;
 	const ABattleGameMode* GM = nullptr;
 	FVector2D Origin = FVector2D::ZeroVector;   // moves everything drawn: Middle plus the screen shake
 	FVector2D Middle = FVector2D::ZeroVector;   // keeps the layout centered in a window that is not 16:9

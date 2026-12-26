@@ -90,6 +90,34 @@ namespace
 	bool IsMagic(EDmg Type) { return Type >= EDmg::Fire && Type <= EDmg::Primordial; }
 
 	float Ease(float T) { return 1.f - FMath::Cube(1.f - FMath::Clamp(T, 0.f, 1.f)); }   // fast, then slow
+
+	/** Where the user of a skill is now: X forward, Y up. Seen goes to 0 when they vanish. */
+	FVector2D SkillStep(const ABattleGameMode::FSkillShow& Show, float Time, float Reach, float& Seen)
+	{
+		const FString& Move = Show.Move;
+		const float Total = Show.Length(), All = Time / Total, Before = FMath::Min(1.f, Time / Show.Hit), After = FMath::Clamp((Time - Show.Hit) / FMath::Max(0.1f, Total - Show.Hit), 0.f, 1.f);
+		const float Back = 1.f - FMath::SmoothStep(0.4f, 1.f, After), Arc = FMath::Sin(All * PI);
+		// Draw back, then go: Pull is how far back, From is when it starts to go.
+		auto Go = [&](float Far, float Pull, float From) { return (Before < From ? -Pull * Ease(Before / From) : FMath::Lerp(-Pull, Far, Ease((Before - From) / (1.f - From)))) * Back; };
+		if (Move == TEXT("dash"))    { return FVector2D(Go(Reach, 12.f, 0.72f), 0.f); }
+		if (Move == TEXT("leap"))    { return FVector2D(Go(Reach, 8.f, 0.35f), 78.f * FMath::Sin(FMath::Clamp((Before - 0.3f) / 0.7f, 0.f, 1.f) * PI)); }
+		if (Move == TEXT("heavy"))   { return FVector2D(Go(Reach * 0.7f, 22.f, 0.8f), Time < Show.Hit ? 16.f * FMath::Square(FMath::Sin(Before * PI)) : 0.f); }
+		if (Move == TEXT("slide"))   { return FVector2D(Go(Reach * 1.2f, 0.f, 0.15f), 0.f); }
+		if (Move == TEXT("through")) { return FVector2D(Go(Reach * 1.9f, 20.f, 0.75f), 0.f); }
+		if (Move == TEXT("charge"))  { return FVector2D(Go(Reach * 1.5f, 40.f, 0.6f), 0.f); }
+		if (Move == TEXT("blink"))   { Seen = FMath::Clamp(FMath::Min(FMath::Abs(Before - 0.7f) * 6.f, FMath::Abs(After - 0.75f) * 8.f), 0.f, 1.f); return FVector2D(Before < 0.7f || After > 0.75f ? 0.f : Reach * 1.4f, 0.f); }
+		if (Move == TEXT("vanish"))  { Seen = 1.f - 0.8f * FMath::Clamp(Arc * 1.5f, 0.f, 1.f); return FVector2D(-14.f * Arc, 0.f); }
+		if (Move == TEXT("hop"))     { return FVector2D(0.f, 30.f * FMath::Abs(FMath::Sin(All * 2.f * PI))); }
+		if (Move == TEXT("float"))   { return FVector2D(0.f, 34.f * Arc + 3.f * FMath::Sin(Time * 9.f) * Arc); }
+		if (Move == TEXT("raise"))   { return FVector2D(8.f * Arc, 18.f * Ease(Before) * Back); }
+		if (Move == TEXT("stomp"))   { return FVector2D(10.f * Before * Back, Time < Show.Hit ? 22.f * FMath::Abs(FMath::Sin(Before * 2.f * PI)) : 0.f); }
+		if (Move == TEXT("back"))    { return FVector2D(-34.f * Ease(After * 4.f) * Back * (Time < Show.Hit ? 0.f : 1.f), 0.f); }
+		if (Move == TEXT("spin"))    { return FVector2D(26.f * FMath::Sin(All * 4.f * PI), 7.f * (1.f - FMath::Cos(All * 4.f * PI))); }
+		if (Move == TEXT("circle"))  { return FVector2D(46.f * FMath::Sin(All * 2.f * PI), 14.f * (1.f - FMath::Cos(All * 2.f * PI))); }
+		if (Move == TEXT("shake"))   { return FVector2D(3.5f * FMath::Sin(Time * 70.f) * FMath::Min(1.f, Arc * 2.f), 0.f); }
+		if (Move == TEXT("sink"))    { return FVector2D(-10.f * Arc, -7.f * Arc); }
+		return FVector2D::ZeroVector;   // stay
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -371,10 +399,16 @@ FVector2D ABattleHUD::UnitPos(int32 Index) const
 FVector2D ABattleHUD::UnitSize(int32 Index) const
 {
 	const FCombatant& Unit = GM->Battle.Units[Index];
-	if (!Unit.bEnemy)     { return FVector2D(78.f, 150.f); }
-	if (Unit.Def->bBoss)  { return Unit.Def->bPerson ? FVector2D(150.f, 230.f) : FVector2D(236.f, 290.f); }
-	if (Unit.Def->bElite) { return FVector2D(170.f, 200.f); }
-	return Unit.Def->bBound ? FVector2D(88.f, 110.f) : FVector2D(106.f, 112.f);
+	const FString Name = GM->ArtNameFor(Unit), SheetName = TEXT("Anim/") + Name;
+	const float Scale = GM->UnitsPerPixel(Unit), Usual = GM->Stage().FighterSize / 0.75f;
+	if (!Unit.bEnemy || Unit.Def->bPerson)
+	{
+		const float Tall = GM->IsTall(SheetName) ? (Unit.bEnemy ? 232.f : 188.f) : Unit.bEnemy ? 230.f : 150.f;
+		return FVector2D(Tall * (GM->IsTall(SheetName) ? 0.42f : 0.55f), Tall) * Usual;
+	}
+	// A monster is as big as what is drawn in its picture.
+	const FVector2D* Used = GM->UsedSize.Find(Name);
+	return Used ? FVector2D(FMath::Clamp(Used->X * 0.85f * Scale, 90.f, 330.f), Used->Y * Scale) : FVector2D(150.f, 180.f);
 }
 
 bool ABattleHUD::IsTargeted(int32 Index) const
@@ -422,17 +456,22 @@ void ABattleHUD::DrawHUD()
 	const FVector2D Shake = GM->ScreenShake.Offset(9.f) * GM->Db.Tuning.Shake * Stage.Shaking;
 	Origin = Middle + Shake;
 	DrawBackdrop();
-	if (Stage.bShowPortrait) { DrawIllustration(); }
 	DrawField();
+	if (GM->bFieldOnly) { return; }
 	const FVector2D Panels = Middle + Shake * 0.4f;   // the panels shake less, so you can keep reading
 	Origin = Panels + Stage.MoveTopBar;
 	DrawTopBar();
 	Origin = Panels + Stage.MoveEnemyPlates;
 	DrawEnemyPlates();
-	Origin = Panels + Stage.MovePartyCards;
-	DrawPartyPanel();
+	// The bottom row: menu, party and log. While you choose a skill: menu, that character and the skill.
 	Origin = Panels + Stage.MoveLog;
-	DrawLog();
+	const bool bSkill = DrawSkillCard();
+	if (!bSkill) { DrawLog(); }
+	Origin = Panels + Stage.MovePartyCards;
+	if (bSkill) { DrawActorPanel(); }
+	else { DrawPartyPanel(); }
+	Origin = Panels + Stage.MoveActionMenu;
+	if (Stage.bShowPortrait) { DrawIllustration(); }
 	Origin = Panels;
 	DrawMenu();
 	Origin = Middle + Shake;
@@ -590,6 +629,7 @@ void ABattleHUD::Soft(const FVector2D& Center, float RadiusX, float RadiusY, con
  */
 int32 ABattleHUD::FrameFor(int32 Index) const
 {
+	if (GM->TestFrame >= 0) { return GM->TestFrame; }
 	const FBattle& Battle = GM->Battle;
 	const FCombatant& Unit = Battle.Units[Index];
 	static const ABattleGameMode::FMotion Still;
@@ -600,7 +640,16 @@ int32 ABattleHUD::FrameFor(int32 Index) const
 	// How long each frame stays. A slow wind-up, one very short smear, then the hit is held.
 	static const float Attack[] = { 0.07f, 0.08f, 0.10f, 0.04f, 0.08f, 0.10f, 0.07f, 0.07f, 0.07f, 0.07f };
 	static const float Cast[] = { 0.08f, 0.10f, 0.14f, 0.12f, 0.10f, 0.12f, 0.12f, 0.08f };
-	if (Motion.Act >= 0.f)
+	if (const ABattleGameMode::FSkillShow* Show = Motion.Act >= 0.f ? GM->Shows.Find(Motion.Skill) : nullptr)
+	{
+		float Left = Motion.Act;
+		for (int32 i = 0; i < Show->Frames.Num(); ++i)
+		{
+			Left -= Show->Seconds[i];
+			if (Left < 0.f) { return Show->Frames[i]; }
+		}
+	}
+	else if (Motion.Act >= 0.f)
 	{
 		float Left = Motion.Act;
 		const int32 Count = Motion.bWeapon ? UE_ARRAY_COUNT(Attack) : UE_ARRAY_COUNT(Cast);
@@ -645,7 +694,8 @@ void ABattleHUD::DrawUnit(int32 Index, const FVector2D& Pos, const FVector2D& Si
 	FVector2D Feet = Pos + FVector2D(Size.X * 0.5f, Size.Y);
 
 	// An attacker draws back, darts in with the smear frame, stays for the hit and walks back. A hit pushes back.
-	const float Act = Motion.bWeapon ? Motion.Act : 10.f;
+	const ABattleGameMode::FSkillShow* Show = GM->Shows.Find(Motion.Skill);
+	const float Act = Motion.bWeapon && !Show ? Motion.Act : 10.f;
 	auto StepAt = [&](float Time)
 	{
 		if (Time < 0.f || Time > 0.8f) { return 0.f; }
@@ -654,22 +704,30 @@ void ABattleHUD::DrawUnit(int32 Index, const FVector2D& Pos, const FVector2D& Si
 	};
 	float Shift = StepAt(Act);
 	if (Unit.Alive() && Motion.Hurt < 0.3f) { Shift -= (Unit.Def->bBoss ? 9.f : 18.f) * FMath::Square(1.f - Motion.Hurt / 0.3f); }
+	const FVector2D Ground = Feet;
+	float Seen = 1.f;
+	if (Show && Unit.Alive() && Motion.Act >= 0.f && Motion.Act < Show->Length())
+	{
+		const FVector2D Step = SkillStep(*Show, Motion.Act, Unit.Def->bBoss ? 46.f : 84.f, Seen);
+		Shift += Step.X;
+		Feet.Y -= Step.Y;
+	}
 	Feet.X += Shift * Forward;
 
-	Soft(Feet + FVector2D(0.f, -4.f), Size.X * (Unit.Alive() ? 0.62f : 0.8f), Size.X * 0.15f, FLinearColor(0.f, 0.f, 0.02f, 0.62f), false);
-	DrawMagicCircle(Index, Feet + FVector2D(0.f, -5.f));
+	Soft(FVector2D(Feet.X, Ground.Y - 4.f), Size.X * (Unit.Alive() ? 0.62f : 0.8f), Size.X * 0.15f, FLinearColor(0.f, 0.f, 0.02f, 0.62f), false);
+	DrawMagicCircle(Index, FVector2D(Feet.X, Ground.Y - 5.f));
 
 	const float Gone = Unit.Alive() ? 0.f : FMath::Clamp((Motion.Hurt - 0.4f) / 0.5f, 0.f, 1.f);   // the fallen fade: enemies nearly away, friends only darker
 	const float Dim = 1.f - 0.45f * Gone;
-	const FLinearColor Tint(Dim, Dim, Dim, Unit.bEnemy ? 1.f - 0.75f * Gone : 1.f);
+	const FLinearColor Tint(Dim, Dim, Dim, (Unit.bEnemy ? 1.f - 0.75f * Gone : 1.f) * Seen);
 	if (UTexture2D* Sheet = GM->Picture(SheetName))
 	{
 		constexpr int32 Side = 6;
 		const bool bPixels = GM->IsPixelArt(SheetName);
-		const float Big = GM->Stage().FighterSize * (Unit.bEnemy && Unit.Def->bPerson ? 1.5f : 1.f);   // a human boss towers over the party
-		const float H = bPixels ? Sheet->GetSizeY() / GM->TexelsPerPixel(SheetName) / Side * ABattleGameMode::PixelSize * Big : Size.Y * 1.5f;
+		const float Dot = GM->UnitsPerPixel(Unit);
+		const float H = bPixels ? Sheet->GetSizeY() / GM->TexelsPerPixel(SheetName) / Side * Dot : Size.Y * 1.5f;
 		const float W = H * Sheet->GetSizeX() / Sheet->GetSizeY();
-		const float Under = bPixels ? 10.f * ABattleGameMode::PixelSize * Big : H * 0.06f;   // room under the feet in every frame
+		const float Under = bPixels ? 10.f * Dot : H * 0.06f;   // room under the feet in every frame
 		UTexture2D* Best = GM->Picture(SheetName, H * Side * S);
 		const int32 Frame = FrameFor(Index);
 		const float X = Feet.X - W * 0.5f, Y = Feet.Y + Under - H;
@@ -698,26 +756,29 @@ void ABattleHUD::DrawUnit(int32 Index, const FVector2D& Pos, const FVector2D& Si
 // Big pictures
 // ---------------------------------------------------------------------------------------------
 
-/** The party member whose turn it is stands big at the left, behind the fighters. */
+/** The box over the menu: a close-up of whoever acts now. */
 void ABattleHUD::DrawIllustration()
 {
 	const TArray<FCombatant>& Units = GM->Battle.Units;
 	if (GM->SpotIn <= 0.f || !Units.IsValidIndex(GM->SpotUnit)) { return; }
-	const FString Name = TEXT("Bust/") + GM->ArtNameFor(Units[GM->SpotUnit]);
+	const FCombatant& Unit = Units[GM->SpotUnit];
+	const FString Id = GM->ArtNameFor(Unit), Bust = TEXT("Bust/") + Id;
+	const FString Name = GM->Picture(Bust) ? Bust : Id;
 	const UTexture2D* Full = GM->Picture(Name);
 	if (!Full) { return; }
-	const float In = Ease(GM->SpotIn);
-	const FVector2D Shift = GM->Stage().MovePortrait;
-	const float Rows = Full->GetSizeY() / GM->TexelsPerPixel(Name);
-	const float H = (GM->IsPixelArt(Name) ? Rows * ABattleGameMode::PortraitPixel(Rows) : 457.f) * GM->Stage().PortraitSize, W = H * Full->GetSizeX() / Full->GetSizeY();
-	const float X = FMath::Lerp(-W - Middle.X, -58.f - FMath::Min(Middle.X, 60.f) + Shift.X, In), Y = 82.f + Shift.Y + 2.f * FMath::Sin(GetWorld()->GetTimeSeconds() * 1.8f);
-	const float Show = FMath::Clamp((466.f - Y) / H, 0.f, 1.f);   // the menu covers the rest
-	Soft(FVector2D(X + W * 0.5f, 290.f), W * 0.85f, 300.f, FLinearColor(0.01f, 0.01f, 0.05f, 0.62f * In), false);
-	UTexture2D* Picture = GM->Picture(Name, H * S);
-	for (const bool bShadow : { true, false })
-	{
-		DrawTexture(Picture, FMath::RoundToFloat((X + Origin.X + (bShadow ? 9.f : 0.f)) * S), FMath::RoundToFloat((Y + Origin.Y + (bShadow ? 5.f : 0.f)) * S), W * S, H * Show * S, 0.f, 0.f, 1.f, Show, bShadow ? FLinearColor(0.f, 0.f, 0.02f, 0.5f * In) : White);
-	}
+	const float In = Ease(GM->SpotIn), Size = GM->Stage().PortraitSize;
+	const float W = 236.f * Size, H = 200.f * Size;
+	const float X = FMath::Lerp(-W - Middle.X - 20.f, 10.f, In) + GM->Stage().MovePortrait.X, Y = BottomY + 4.f - H + GM->Stage().MovePortrait.Y;
+	Panel(Unit.bEnemy ? TEXT("portrait_red") : TEXT("portrait"), X, Y, W, H, 24.f, 0.375f, 0.375f);
+
+	// The picture keeps whole screen pixels (at 1080p) and always covers the box.
+	const FVector Where = GM->FaceIn(Name);
+	const float Edge = 9.f, BoxW = W - 2.f * Edge, BoxH = H - 2.f * Edge;
+	const float PicW = Full->GetSizeX() / GM->TexelsPerPixel(Name), PicH = Full->GetSizeY() / GM->TexelsPerPixel(Name);
+	const float Dot = FMath::Max3<float>(FMath::RoundToFloat(0.55f * BoxW / (Where.Z * PicW) * 1.5f) / 1.5f, BoxW / PicW, BoxH / PicH);
+	const float UW = BoxW / (PicW * Dot), VH = BoxH / (PicH * Dot);
+	const float U = FMath::Clamp(Where.X - UW * 0.5f, 0.f, 1.f - UW), V = FMath::Clamp(Where.Y - VH * 0.46f, 0.f, 1.f - VH);
+	DrawTexture(GM->Picture(Name, PicH * Dot * S), FMath::RoundToFloat((X + Edge + Origin.X) * S), FMath::RoundToFloat((Y + Edge + Origin.Y) * S), BoxW * S, BoxH * S, U, V, UW, VH);
 }
 
 /** For the biggest skills: a band across the screen with the face and the skill's name. */
@@ -801,7 +862,9 @@ void ABattleHUD::Tag(const FString& Text, float X, float Y, const FLinearColor& 
 void ABattleHUD::DrawEnemyPlates()
 {
 	const FBattle& Battle = GM->Battle;
-	constexpr float X = 912.f, W = 360.f;
+	// Without a boss the plates are narrower: the enemies stand wider apart.
+	const bool bBoss = Battle.Units.ContainsByPredicate([](const FCombatant& Unit) { return Unit.bEnemy && Unit.Def->bBoss; });
+	const float W = bBoss ? 314.f : 262.f, X = 1272.f - W;
 	float Y = 84.f;
 	for (int32 i = 0; i < Battle.Units.Num(); ++i)
 	{
@@ -880,19 +943,21 @@ void ABattleHUD::DrawEnemyPlates()
 			Add(FString::Printf(TEXT("Used %s: %s hits harder next"), Combat::DmgName(Unit.LastBlood), Unit.LastBlood == EDmg::Light ? TEXT("Dark") : TEXT("Light")), GoldColor);
 		}
 
-		const float H = 74.f + Lines.Num() * 17.f + 9.f;
+		const float H = 64.f + Lines.Num() * 16.f + 9.f;
 		Panel(bTargeted ? TEXT("enemy_on") : TEXT("enemy"), X, Y, W, H, 20.f);
-		Panel(TEXT("portrait_red"), X + 11.f, Y + 11.f, 58.f, 58.f, 18.f);
-		Face(Unit, X + 17.f, Y + 17.f, 46.f, 46.f, false);
+		Panel(TEXT("portrait_red"), X + 11.f, Y + 10.f, 52.f, 52.f, 16.f);
+		Face(Unit, X + 16.f, Y + 15.f, 42.f, 42.f, false);
 		const TCHAR* Rank = Unit.Def->bBoss ? TEXT("BOSS") : Unit.Def->bElite ? TEXT("ELITE") : TEXT("");
-		Say(Fit(Unit.DisplayName, 200.f, 17.f, true), X + 78.f, Y + 10.f, Unit.Alive() ? TextColor : DimColor, 17.f, 0.f, true);
-		Say(Rank, X + W - 22.f, Y + 13.f, GoldColor, 13.f, 1.f, true);
-		Bar(X + 79.f, Y + 35.f, 170.f, 9.f, static_cast<float>(Unit.HP) / Unit.MaxHP, FoeColor);
-		Say(FString::Printf(TEXT("%d / %d"), Unit.HP, Unit.MaxHP), X + W - 20.f, Y + 30.f, TextColor, 12.5f, 1.f);
-		const float GuardStep = FMath::Min(17.f, 150.f / FMath::Max(1, Unit.MaxGuard));
-		for (int32 g = 0; g < Unit.MaxGuard; ++g) { Image(g < Unit.Guard ? TEXT("guard_on") : TEXT("guard_off"), X + 77.f + g * GuardStep, Y + 50.f, 17.f, 17.f); }
-		if (Unit.Alive()) { DrawEdgeFor(i, X + 240.f, Y + 49.f, 19.f); }
-		for (int32 k = 0; k < Lines.Num(); ++k) { Say(Lines[k].Text, X + 16.f, Y + 73.f + k * 17.f, Lines[k].Color, 13.f); }
+		Say(Fit(Unit.DisplayName, W - 144.f, 17.f, true), X + 72.f, Y + 6.f, Unit.Alive() ? TextColor : DimColor, 17.f, 0.f, true);
+		Say(Rank, X + W - 20.f, Y + 9.f, GoldColor, 13.f, 1.f, true);
+		Bar(X + 73.f, Y + 30.f, W - 190.f, 9.f, static_cast<float>(Unit.HP) / Unit.MaxHP, FoeColor);
+		Say(FString::Printf(TEXT("%d / %d"), Unit.HP, Unit.MaxHP), X + W - 20.f, Y + 25.f, TextColor, 12.5f, 1.f);
+		// the Edge gems start at the right side, the shields share the room that is left
+		const float EdgeX = X + W - 22.f - 19.f * 0.82f * (i == Battle.Current && Battle.Solid + Battle.Flicker > 0 ? Battle.Solid + Battle.Flicker : Battle.EdgeFor(i) + (Unit.bPassed ? 1 : 0) + Unit.NextFlicker);
+		const float GuardStep = FMath::Clamp((EdgeX - X - 71.f - 17.f - 6.f) / FMath::Max(1, Unit.MaxGuard - 1), 6.f, 17.f);
+		for (int32 g = 0; g < Unit.MaxGuard; ++g) { Image(g < Unit.Guard ? TEXT("guard_on") : TEXT("guard_off"), X + 71.f + g * GuardStep, Y + 43.f, 17.f, 17.f); }
+		if (Unit.Alive()) { DrawEdgeFor(i, EdgeX, Y + 42.f, 19.f); }
+		for (int32 k = 0; k < Lines.Num(); ++k) { Say(Lines[k].Text, X + 16.f, Y + 64.f + k * 16.f, Lines[k].Color, 13.f); }
 		Y += H + 4.f;
 	}
 }
@@ -900,57 +965,92 @@ void ABattleHUD::DrawEnemyPlates()
 void ABattleHUD::DrawPartyPanel()
 {
 	const FBattle& Battle = GM->Battle;
-	TArray<int32> Members;
+	TArray<int32> Fighting, Resting;
 	for (int32 i = 0; i < Battle.Units.Num(); ++i)
 	{
-		if (!Battle.Units[i].bEnemy) { Members.Add(i); }
+		if (!Battle.Units[i].bEnemy) { (Battle.Units[i].bReserve ? Resting : Fighting).Add(i); }
 	}
-	const int32 Columns = Members.Num() <= 4 ? 2 : Members.Num() <= 6 ? 3 : 4;
-	constexpr float Left = 350.f, Width = 610.f, H = 134.f;
-	const float W = (Width - (Columns - 1) * 5.f) / Columns;
-	for (int32 k = 0; k < Members.Num(); ++k)
+	constexpr float Left = 392.f, Width = 570.f, Gap = 4.f;
+	const float RestW = Resting.Num() > 0 ? 88.f : 0.f;
+	const int32 Columns = Fighting.Num() <= 4 ? 2 : 3;
+	const float W = (Width - (RestW > 0.f ? RestW + Gap : 0.f) - (Columns - 1) * Gap) / Columns, H = (BottomH - Gap) * 0.5f;
+	for (int32 k = 0; k < Fighting.Num(); ++k)
 	{
-		const int32 i = Members[k];
+		const int32 i = Fighting[k];
 		const FCombatant& Unit = Battle.Units[i];
-		const float X = Left + (k % Columns) * (W + 5.f), Y = 426.f + (k / Columns) * (H + 5.f);
+		const float X = Left + (k % Columns) * (W + Gap), Y = BottomY + (k / Columns) * (H + Gap);
 		const bool bActing = i == Battle.Current && Battle.Result == EBattleResult::Ongoing;
-		const bool bAway = Unit.bReserve || !Unit.Alive();
-		Panel(bActing || IsTargeted(i) ? TEXT("card_on") : bAway ? TEXT("card_off") : TEXT("card"), X, Y, W, H, 18.f);
-		Panel(TEXT("portrait"), X + 10.f, Y + 10.f, 58.f, 66.f, 16.f, 0.375f, 0.375f, bAway ? FLinearColor(0.45f, 0.45f, 0.5f) : White);
-		Face(Unit, X + 15.f, Y + 15.f, 48.f, 56.f, false);
+		Panel(bActing || IsTargeted(i) ? TEXT("card_on") : Unit.Alive() ? TEXT("card") : TEXT("card_off"), X, Y, W, H, 16.f);
+		const bool bNarrow = W < 200.f;
+		const float FaceW = bNarrow ? 40.f : 48.f;
+		Panel(TEXT("portrait"), X + 8.f, Y + 8.f, FaceW, 52.f, 14.f, 0.375f, 0.375f, Unit.Alive() ? White : FLinearColor(0.45f, 0.45f, 0.5f));
+		Face(Unit, X + 12.f, Y + 12.f, FaceW - 8.f, 44.f, false);
 
-		const float TX = X + 76.f, TW = W - 90.f;
-		Say(Fit(Unit.DisplayName, TW, 16.f, true), TX, Y + 8.f, !Unit.Alive() ? RedColor : Unit.bReserve ? DimColor : TextColor, 16.f, 0.f, true);
-		const TCHAR* Note = !Unit.Alive() ? TEXT("down") : Unit.Def->bGuest ? TEXT("guest") : Unit.bReserve ? TEXT("reserve") : TEXT("");
-		Say(Note, X + W - 14.f, Y + 11.f, !Unit.Alive() ? RedColor : DimColor, 12.f, 1.f);
-		Say(TEXT("HP"), TX, Y + 29.f, DimColor, 12.f, 0.f, true);
-		Say(FString::Printf(TEXT("%d / %d"), Unit.HP, Unit.MaxHP), X + W - 14.f, Y + 28.f, TextColor, 13.f, 1.f, true);
-		Bar(TX + 1.f, Y + 46.f, TW - 2.f, 7.f, static_cast<float>(Unit.HP) / Unit.MaxHP, HPFor(Unit));
+		const float TX = X + 15.f + FaceW, Right = X + W - 12.f, TW = Right - TX;
+		const TCHAR* Note = !Unit.Alive() ? TEXT("down") : Unit.Def->bGuest ? TEXT("guest") : TEXT("");
+		Say(Fit(Unit.DisplayName, TW, 15.f, true), TX, Y + 5.f, Unit.Alive() ? TextColor : RedColor, 15.f, 0.f, true);
+		if (Unit.Def->Mechanic == TEXT("kindle")) { Say(FString::Printf(TEXT("Kindle %d"), Unit.Kindle), Right, Y + 8.f, GoldColor, 12.f, 1.f, true); }
+		else { Say(Note, Right, Y + 8.f, Unit.Alive() ? DimColor : RedColor, 12.f, 1.f); }
+		Say(TEXT("HP"), TX, Y + 24.f, DimColor, 12.f, 0.f, true);
+		Say(FString::FromInt(Unit.HP) + (bNarrow ? TEXT("/") : TEXT(" / ")) + FString::FromInt(Unit.MaxHP), Right, Y + 23.f, TextColor, bNarrow ? 12.f : 13.f, 1.f, true);
+		Bar(TX + 1.f, Y + 40.f, TW - 2.f, 6.f, static_cast<float>(Unit.HP) / Unit.MaxHP, HPFor(Unit));
 		if (Unit.MaxSP > 0)
 		{
-			Say(TEXT("SP"), TX, Y + 57.f, DimColor, 12.f, 0.f, true);
-			Say(FString::Printf(TEXT("%d"), Unit.SP), X + W - 14.f, Y + 57.f, TextColor, 12.f, 1.f, true);
-			Bar(TX + 24.f, Y + 63.f, TW - 58.f, 5.f, static_cast<float>(Unit.SP) / Unit.MaxSP, SPColor);
+			Say(TEXT("SP"), TX, Y + 47.f, DimColor, 12.f, 0.f, true);
+			Say(FString::Printf(TEXT("%d"), Unit.SP), Right, Y + 47.f, TextColor, 12.f, 1.f, true);
+			Bar(TX + 22.f, Y + 53.f, TW - 54.f, 4.f, static_cast<float>(Unit.SP) / Unit.MaxSP, SPColor);
 		}
 		else
 		{
-			Say(TEXT("Skills cost HP"), TX, Y + 57.f, RedColor, 12.f);
+			Say(TEXT("Skills cost HP"), TX, Y + 47.f, RedColor, 12.f);
 		}
-		for (int32 f = 0; f < GM->Db.Tuning.MaxFocus; ++f)
-		{
-			Image(f < Unit.Focus ? TEXT("focus_on") : TEXT("focus_off"), X + 11.f + f * 14.f, Y + 81.f, 16.f, 16.f);
-		}
-		if (Unit.Active()) { DrawEdgeFor(i, X + 90.f, Y + 78.f, 21.f); }
-		FString Bottom = StatusLine(Unit);
-		float Room = W - 28.f;
-		if (Unit.Def->Mechanic == TEXT("kindle"))
-		{
-			const FString Kindle = FString::Printf(TEXT("Kindle %d"), Unit.Kindle);
-			Say(Kindle, X + W - 14.f, Y + 104.f, GoldColor, 12.f, 1.f, true);
-			Room -= Wide(Kindle, 12.f, true) + 6.f;
-		}
-		Say(Fit(Bottom, Room, 12.f), X + 14.f, Y + 104.f, VioletColor, 12.f);
+		for (int32 f = 0; f < GM->Db.Tuning.MaxFocus; ++f) { Image(f < Unit.Focus ? TEXT("focus_on") : TEXT("focus_off"), X + 8.f + f * 11.f, Y + 63.f, 14.f, 14.f); }
+		const float After = X + 72.f + (Unit.Active() ? DrawEdgeFor(i, X + 68.f, Y + 61.f, 18.f) + 6.f : 0.f);
+		Say(Fit(StatusLine(Unit), Right - After, 12.f), After, Y + 63.f, VioletColor, 12.f);
 	}
+	const float RestH = Resting.Num() > 0 ? FMath::Min(H, (BottomH - (Resting.Num() - 1) * Gap) / Resting.Num()) : 0.f;
+	for (int32 k = 0; k < Resting.Num(); ++k)
+	{
+		const FCombatant& Unit = Battle.Units[Resting[k]];
+		const float X = Left + Width - RestW, Y = BottomY + k * (RestH + Gap);
+		Panel(IsTargeted(Resting[k]) ? TEXT("card_on") : TEXT("card_off"), X, Y, RestW, RestH, 14.f);
+		Face(Unit, X + 9.f, Y + 9.f, 30.f, FMath::Min(34.f, RestH - 26.f), false);
+		Say(Unit.Alive() ? TEXT("reserve") : TEXT("down"), X + RestW - 9.f, Y + 8.f, Unit.Alive() ? DimColor : RedColor, 11.f, 1.f);
+		Say(FString::FromInt(Unit.HP), X + RestW - 9.f, Y + 24.f, TextColor, 12.f, 1.f, true);
+		if (RestH > 70.f) { Say(Fit(Unit.DisplayName, RestW - 16.f, 13.f, true), X + RestW * 0.5f, Y + 45.f, DimColor, 13.f, 0.5f, true); }
+		Bar(X + 9.f, Y + RestH - 20.f, RestW - 18.f, 5.f, static_cast<float>(Unit.HP) / Unit.MaxHP, HPFor(Unit));
+		if (Unit.MaxSP > 0) { Bar(X + 9.f, Y + RestH - 13.f, RestW - 18.f, 4.f, static_cast<float>(Unit.SP) / Unit.MaxSP, SPColor); }
+	}
+}
+
+/** Everything about the character who is choosing a skill. */
+void ABattleHUD::DrawActorPanel()
+{
+	const FBattle& Battle = GM->Battle;
+	const FCombatant& Unit = Battle.Units[Battle.Current];
+	constexpr float X = 392.f, W = 262.f, Y = BottomY, Right = X + W - 16.f, TX = X + 88.f;
+	Panel(TEXT("card_on"), X, Y, W, BottomH, 20.f);
+	Panel(TEXT("portrait"), X + 11.f, Y + 11.f, 68.f, 76.f, 18.f, 0.375f, 0.375f);
+	Face(Unit, X + 17.f, Y + 17.f, 56.f, 64.f, false);
+	Say(Fit(Unit.DisplayName, 90.f, 18.f, true), TX, Y + 8.f, TextColor, 18.f, 0.f, true);
+	if (Unit.Def->Mechanic == TEXT("kindle")) { Say(FString::Printf(TEXT("Kindle %d"), Unit.Kindle), Right, Y + 12.f, GoldColor, 13.f, 1.f, true); }
+	Say(TEXT("HP"), TX, Y + 34.f, DimColor, 13.f, 0.f, true);
+	Say(FString::Printf(TEXT("%d / %d"), Unit.HP, Unit.MaxHP), Right, Y + 33.f, TextColor, 14.f, 1.f, true);
+	Bar(TX + 1.f, Y + 52.f, Right - TX - 2.f, 7.f, static_cast<float>(Unit.HP) / Unit.MaxHP, HPFor(Unit));
+	if (Unit.MaxSP > 0)
+	{
+		Say(TEXT("SP"), TX, Y + 62.f, DimColor, 13.f, 0.f, true);
+		Say(FString::Printf(TEXT("%d / %d"), Unit.SP, Unit.MaxSP), Right, Y + 61.f, TextColor, 14.f, 1.f, true);
+		Bar(TX + 1.f, Y + 80.f, Right - TX - 2.f, 6.f, static_cast<float>(Unit.SP) / Unit.MaxSP, SPColor);
+	}
+	else { Say(TEXT("Skills cost HP"), TX, Y + 62.f, RedColor, 13.f); }
+	Say(TEXT("Focus"), X + 14.f, Y + 94.f, DimColor, 13.f, 0.f, true);
+	for (int32 f = 0; f < GM->Db.Tuning.MaxFocus; ++f) { Image(f < Unit.Focus ? TEXT("focus_on") : TEXT("focus_off"), X + 54.f + f * 14.f, Y + 94.f, 17.f, 17.f); }
+	Say(TEXT("Edge"), X + 142.f, Y + 94.f, DimColor, 13.f, 0.f, true);
+	DrawEdgeFor(Battle.Current, X + 176.f, Y + 92.f, 21.f);
+	const FString Statuses = StatusLine(Unit);
+	const TArray<FString> Lines = Wrap(Statuses.IsEmpty() ? FString(TEXT("No buffs and no bad statuses")) : Statuses, W - 30.f, 13.f, 3);
+	for (int32 i = 0; i < Lines.Num(); ++i) { Say(Lines[i], X + 14.f, Y + 116.f + i * 16.f, Statuses.IsEmpty() ? DimColor : VioletColor, 13.f, 0.f, !Statuses.IsEmpty()); }
 }
 
 void ABattleHUD::DrawMenu()
@@ -976,26 +1076,35 @@ void ABattleHUD::DrawMenu()
 	}
 	const FCombatant& Unit = Battle.Units[Battle.Current];
 	Origin += GM->Stage().MoveActionMenu;
-	constexpr float X = 8.f, W = 334.f;
+	constexpr float X = 8.f, W = 378.f, Top = BottomY - 14.f;
 	if (!Battle.bAwaitingInput)
 	{
-		// Nothing to choose: just say whose turn it is, and leave the picture free.
-		Ribbon(Unit.bEnemy ? TEXT("ribbon_red") : TEXT("ribbon"), X, 448.f, W, 48.f);
-		Say(Fit(Unit.DisplayName + TEXT("'s turn"), W - 100.f, 17.f, true), X + W * 0.5f, 456.f, TextColor, 17.f, 0.5f, true);
-		const float EdgeW = (Battle.Solid + Battle.Flicker) * 30.f * 0.82f;
-		DrawEdge(X + (W - EdgeW) * 0.5f, 500.f, Battle.Solid, Battle.Flicker, 30.f);
-		if (Battle.bAutoParty) { Tag(TEXT("Auto-battle: press T to take control"), X + W * 0.5f, 536.f, TextColor); }
+		// Nothing to choose: whose turn it is, and what they have left.
+		Panel(TEXT("navy"), X, BottomY, W, BottomH, 22.f);
+		Ribbon(Unit.bEnemy ? TEXT("ribbon_red") : TEXT("ribbon"), X - 2.f, Top, W + 4.f, 42.f);
+		Say(Fit(Unit.DisplayName + TEXT("'s turn"), W - 100.f, 17.f, true), X + W * 0.5f, Top + 6.f, TextColor, 17.f, 0.5f, true);
+		const float EdgeW = (Battle.Solid + Battle.Flicker) * 34.f * 0.82f;
+		DrawEdge(X + (W - EdgeW) * 0.5f, BottomY + 58.f, Battle.Solid, Battle.Flicker, 34.f);
+		// The last move somebody made ("Wren: Wildfire", "Bramble Wolf A: Bite -> Isel").
+		const FString Mover = Battle.Units.IsValidIndex(Battle.LastActor) ? Battle.Units[Battle.LastActor].DisplayName + TEXT(": ") : FString();
+		for (int32 i = Battle.Log.Num() - 1; i >= 0 && !Mover.IsEmpty(); --i)
+		{
+			if (!Battle.Log[i].StartsWith(Mover)) { continue; }
+			Say(Fit(Battle.Log[i], W - 40.f, 15.f, true), X + W * 0.5f, BottomY + 34.f, TextColor, 15.f, 0.5f, true);
+			break;
+		}
+		if (Battle.bAutoParty) { Say(TEXT("Auto-battle: press T to take control"), X + W * 0.5f, BottomY + 120.f, DimColor, 14.f, 0.5f); }
 		return;
 	}
 
-	Panel(TEXT("paper"), X, 438.f, W, 262.f, 24.f, 48.f / 512.f, 48.f / 512.f);
-	Ribbon(TEXT("ribbon"), X - 2.f, 424.f, W + 4.f, 46.f);
-	Say(Fit(Unit.DisplayName + TEXT("'s turn"), 150.f, 17.f, true), X + 48.f, 431.f, GoldColor, 17.f, 0.f, true);
+	Panel(TEXT("paper"), X, BottomY, W, BottomH, 24.f, 48.f / 512.f, 48.f / 512.f);
+	Ribbon(TEXT("ribbon"), X - 2.f, Top, W + 4.f, 42.f);
+	Say(Fit(Unit.DisplayName + TEXT("'s turn"), 190.f, 17.f, true), X + 48.f, Top + 6.f, GoldColor, 17.f, 0.f, true);
 	const float EdgeW = (Battle.Solid + Battle.Flicker) * 24.f * 0.82f;
-	DrawEdge(X + W - 50.f - EdgeW, 430.f, Battle.Solid, Battle.Flicker, 24.f);
+	DrawEdge(X + W - 50.f - EdgeW, Top + 5.f, Battle.Solid, Battle.Flicker, 24.f);
 
-	/** One menu line: the name, a note in the middle (with its damage type) and a price on the right. */
-	struct FRow { FString Name, Note, Price; bool bOk = true; EDmg Type = EDmg::None; };
+	/** One menu line: the name (skills: with the color of their damage type) and a price on the right. */
+	struct FRow { FString Name, Price; bool bOk = true; EDmg Type = EDmg::None; };
 	TArray<FRow> Rows;
 	int32 Cursor = GM->ListIndex;
 	switch (GM->Menu)
@@ -1010,8 +1119,7 @@ void ABattleHUD::DrawMenu()
 			if (Option == TEXT("Burst"))
 			{
 				Row.bOk = Burst && Battle.CanUseSkill(Battle.Current, *Burst);
-				Row.Note = Burst ? Burst->Name : FString();
-				Row.Price = FString::Printf(TEXT("%d/3 Focus"), Unit.Focus);
+				Row.Price = FString::Printf(TEXT("%d/3"), Unit.Focus);
 			}
 			if (Option == TEXT("Swap")) { Row.bOk = GM->SwapList().Num() > 0 && !Battle.bSwapped; }
 			if (Option == TEXT("Pass")) { Row.bOk = Battle.CanPass(Battle.Current); }
@@ -1027,12 +1135,6 @@ void ABattleHUD::DrawMenu()
 			Row.Name = Skill.Name;
 			Row.Price = Skill.Kind == ESkillKind::Passive ? FString(TEXT("passive")) : Skill.Has(TEXT("hpall")) ? FString(TEXT("ALL HP")) : Skill.HPCostPct > 0.f ? FString::Printf(TEXT("%d%% HP"), FMath::RoundToInt(Skill.HPCostPct * 100.f)) : FString::Printf(TEXT("%d SP"), Battle.SPCost(Battle.Current, Skill));
 			Row.Type = Skill.Type;
-			// Type, who it reaches and how many hits. The card on the right has the rest.
-			const FString Reach = Skill.Target == ETarget::AllEnemies ? TEXT("all") : Skill.Target == ETarget::AllAllies ? TEXT("party") : Skill.Target == ETarget::Self ? TEXT("self")
-				: Skill.Target == ETarget::RandomEnemies ? TEXT("random") : Skill.Target == ETarget::Enemy ? TEXT("1 enemy") : TEXT("1 ally");
-			const int32 Most = Skill.Hits + Skill.BonusHits;
-			Row.Note = Skill.Kind == ESkillKind::Passive ? FString() : Skill.Type == EDmg::None ? Reach
-				: Combat::DmgName(Skill.Type) + (Skill.Target == ETarget::AllEnemies ? FString(TEXT(", all")) : FString()) + (Most > 1 ? FString::Printf(TEXT(" x%d"), Skill.Hits) + (Most > Skill.Hits ? FString::Printf(TEXT("-%d"), Most) : FString()) : FString());
 			Row.bOk = Battle.CanUseSkill(Battle.Current, Skill);
 		}
 		break;
@@ -1041,14 +1143,14 @@ void ABattleHUD::DrawMenu()
 		for (int32 i = 0; i < GM->Db.Items.Num(); ++i)
 		{
 			const int32 Count = Battle.ItemCounts.IsValidIndex(i) ? Battle.ItemCounts[i] : 0;
-			Rows.Add({ GM->Db.Items[i].Name, FString(), FString::Printf(TEXT("x%d"), Count), Count > 0 });
+			Rows.Add({ GM->Db.Items[i].Name, FString::Printf(TEXT("x%d"), Count), Count > 0 });
 		}
 		break;
 	case ABattleGameMode::EMenu::Swap:
 		for (int32 Index : GM->SwapList())
 		{
 			const FCombatant& Reserve = Battle.Units[Index];
-			Rows.Add({ Reserve.DisplayName, FString(), FString::Printf(TEXT("HP %d / %d"), Reserve.HP, Reserve.MaxHP) });
+			Rows.Add({ Reserve.DisplayName, FString::Printf(TEXT("HP %d / %d"), Reserve.HP, Reserve.MaxHP) });
 		}
 		break;
 	case ABattleGameMode::EMenu::Attune:
@@ -1075,70 +1177,87 @@ void ABattleHUD::DrawMenu()
 			for (int32 Index : GM->TargetOptions)
 			{
 				const FCombatant& Target = Battle.Units[Index];
-				Rows.Add({ Target.DisplayName, FString(), FString::Printf(TEXT("HP %d / %d"), Target.HP, Target.MaxHP) });
+				Rows.Add({ Target.DisplayName, FString::Printf(TEXT("HP %d / %d"), Target.HP, Target.MaxHP) });
 			}
 			Cursor = GM->TargetCursor;
 		}
 		break;
 	}
 
-	const float Step = Rows.Num() > 7 ? 18.5f : 20.5f;
-	const float Right = X + W - 20.f;
+	// Long lists have two columns: Left and Right jump between them.
+	const int32 PerColumn = GM->MenuRows(Rows.Num()), Columns = FMath::DivideAndRoundUp(Rows.Num(), FMath::Max(1, PerColumn));
+	const bool bSkills = GM->Menu == ABattleGameMode::EMenu::Skills;
+	const float Room = bSkills ? 136.f : 102.f;   // the description of a skill is in its card, so the list gets the whole panel
+	const float Step = FMath::Min(bSkills ? 25.f : 21.f, Room / FMath::Max(1, PerColumn)), Text = Step < 17.f ? 13.f : 14.5f;
+	const float ColumnW = (W - 22.f) / FMath::Max(1, Columns);
 	for (int32 i = 0; i < Rows.Num(); ++i)
 	{
 		const FRow& Row = Rows[i];
-		const float Y = 473.f + i * Step;
+		const float L = X + 11.f + (i / PerColumn) * ColumnW, Y = BottomY + 29.f + (i % PerColumn) * Step, Right = L + ColumnW - 10.f, TextY = Y + (Step - 20.f) * 0.5f;
 		const bool bHere = i == Cursor;
-		if (!Battle.bAutoParty) { Zone(X + 11.f, Y - 1.f, W - 22.f, Step, i); }
-		if (bHere) { Panel(TEXT("select"), X + 11.f, Y - 2.f, W - 22.f, Step + 3.f, 48.f * (Step + 3.f) / 56.f, 0.12f, 0.3f); }
+		if (!Battle.bAutoParty) { Zone(L, Y, ColumnW - 2.f, Step, i); }
+		if (bHere) { Panel(TEXT("select"), L, Y - 1.f, ColumnW - 2.f, Step + 1.f, 48.f * (Step + 1.f) / 56.f, 0.12f, 0.3f); }
 		const FLinearColor Color = !Row.bOk ? (bHere ? DimColor : PaperDim) : bHere ? TextColor : PaperInk;
-		const float NoteX = X + 172.f;
-		const bool bColumns = !Row.Note.IsEmpty() || !Row.Price.IsEmpty();
-		Say(Fit(Row.Name, bColumns ? NoteX - X - 58.f : W - 60.f, 14.f, true), X + 38.f, Y, Color, 14.f, 0.f, true);
-		if (Row.Type != EDmg::None)
+		float NameX = L + 24.f;
+		if (bSkills)
 		{
-			const FVector2D Mid(NoteX - 9.f, Y + 9.f);
-			for (const float R : { 6.5f, 4.5f }) { Shape({ Mid + FVector2D(0.f, -R), Mid + FVector2D(R, 0.f), Mid + FVector2D(0.f, R), Mid + FVector2D(-R, 0.f) }, R > 5.f ? InkColor : TypeColor(Row.Type)); }
+			// The gem has the color of the damage type.
+			const FVector2D Mid(L + 30.f, Y + Step * 0.5f);
+			if (Row.Type != EDmg::None) { for (const float R : { 6.5f, 4.5f }) { Shape({ Mid + FVector2D(0.f, -R), Mid + FVector2D(R, 0.f), Mid + FVector2D(0.f, R), Mid + FVector2D(-R, 0.f) }, R > 5.f ? InkColor : TypeColor(Row.Type)); } }
+			NameX = L + 41.f;
 		}
-		Say(Fit(Row.Note, Right - NoteX - Wide(Row.Price, 13.f, true) - 6.f, 13.f), NoteX, Y + 0.5f, Color, 13.f);
-		Say(Row.Price, Right, Y + 0.5f, Color, 13.f, 1.f, true);
+		const float PriceW = Row.Price.IsEmpty() ? 0.f : Wide(Row.Price, 12.5f, true) + 6.f;
+		// A long name gets smaller letters before it is cut.
+		float NameSize = Text;
+		while (NameSize > 11.5f && Wide(Row.Name, NameSize, true) > Right - NameX - PriceW) { NameSize -= 0.5f; }
+		Say(Fit(Row.Name, Right - NameX - PriceW, NameSize, true), NameX, TextY + (Text - NameSize) * 0.6f, Color, NameSize, 0.f, true);
+		Say(Row.Price, Right, TextY + 1.5f, Color, 12.5f, 1.f, true);
 	}
-	Box(X + 22.f, 655.f, W - 44.f, 1.f, PaperDim);
-	const TArray<FString> About = Wrap(GM->HoveredDescription(), W - 42.f, 13.f, 2);
-	for (int32 i = 0; i < About.Num(); ++i) { Say(About[i], X + 21.f, 658.f + i * 16.f, PaperRed, 13.f); }
+	if (bSkills) { return; }
+	Box(X + 22.f, BottomY + 134.f, W - 44.f, 1.f, PaperDim);
+	const TArray<FString> About = Wrap(GM->HoveredDescription(), W - 40.f, 13.f, 2);
+	for (int32 i = 0; i < About.Num(); ++i) { Say(About[i], X + 20.f, BottomY + 136.f + i * 15.f, PaperRed, 13.f); }
 }
 
-/** The card for the skill under the cursor. It covers the log while you choose. */
+/** The big card for the skill you are looking at. Only while you choose a skill or its target: then the log is covered. */
 bool ABattleHUD::DrawSkillCard()
 {
 	FSkillDef Skill;
 	int32 Target = INDEX_NONE;
 	const FBattle& Battle = GM->Battle;
-	if (Battle.Result != EBattleResult::Ongoing || !GM->HoveredSkill(Skill, Target)) { return false; }
-	constexpr float X = 966.f, Y = 426.f, W = 306.f, H = 273.f;
+	if (Battle.Result != EBattleResult::Ongoing || GM->Menu == ABattleGameMode::EMenu::Root || !GM->HoveredSkill(Skill, Target)) { return false; }
+	constexpr float X = 658.f, W = 614.f, Y = BottomY, H = BottomH;
 	Panel(TEXT("navy"), X, Y, W, H, 22.f);
-	const FString Cost = Skill.Kind == ESkillKind::Passive ? FString() : Skill.bBurst ? FString::Printf(TEXT("%d Focus%s"), Skill.FocusCost, Skill.Has(TEXT("hpcurrent")) ? TEXT(" + half HP") : TEXT(""))
+	const FString Cost = Skill.Kind == ESkillKind::Passive ? FString(TEXT("passive")) : Skill.bBurst ? FString::Printf(TEXT("%d Focus%s"), Skill.FocusCost, Skill.Has(TEXT("hpcurrent")) ? TEXT(" + half HP") : TEXT(""))
 		: Skill.Has(TEXT("hpall")) ? FString(TEXT("ALL HP but 1")) : Skill.HPCostPct > 0.f ? FString::Printf(TEXT("%d%% HP"), FMath::RoundToInt(Skill.HPCostPct * 100.f))
 		: Skill.Id == TEXT("attack") ? FString(TEXT("free, +1 Focus")) : FString::Printf(TEXT("%d SP"), Battle.SPCost(Battle.Current, Skill));
-	Say(Fit(Skill.Name, W - 36.f, 16.f, true), X + 18.f, Y + 9.f, GoldColor, 16.f, 0.f, true);
-	Say(FBattle::SkillKind(Skill), X + 18.f, Y + 29.f, Skill.Kind == ESkillKind::Damage ? FMath::Lerp(TypeColor(Skill.Type), White, 0.35f) : TextColor, 13.f);
-	Say(Cost, X + W - 18.f, Y + 29.f, TextColor, 13.f, 1.f, true);
-	Box(X + 18.f, Y + 47.f, W - 36.f, 1.f, Paint8(222, 176, 92, 0.7f));
+	const FLinearColor KindColor = Skill.Kind == ESkillKind::Damage ? FMath::Lerp(TypeColor(Skill.Type), White, 0.35f) : TextColor;
+	const float NameW = Wide(Skill.Name, 20.f, true);
+	Say(Skill.Name, X + 20.f, Y + 7.f, GoldColor, 20.f, 0.f, true);
+	Say(FBattle::SkillKind(Skill), X + 32.f + NameW, Y + 12.f, KindColor, 15.f);
+	Say(Cost, X + W - 20.f, Y + 10.f, TextColor, 17.f, 1.f, true);
+	Box(X + 18.f, Y + 34.f, W - 36.f, 1.f, Paint8(222, 176, 92, 0.7f));
 
-	// Label and text share a line; long texts wrap. If it is too much for the card, everything gets a little smaller.
+	// Label and text share a line; long texts wrap. As big as possible: first one wide column, then two, then smaller letters.
 	const TArray<FSkillLine> Lines = Battle.SkillLines(Battle.Current, Skill, Target);
+	const FString About = GM->Menu == ABattleGameMode::EMenu::Skills && Skill.Kind != ESkillKind::Passive ? GM->HoveredDescription() : FString();
 	struct FRow { FString Label, Text; FLinearColor Color; float Indent; };
 	TArray<FRow> Rows;
-	float Pixels = 12.5f, Step = 16.f;
-	for (const float Try : { 12.5f, 11.5f, 10.5f })
+	TArray<FString> Intro;
+	float Pixels = 15.f, Step = 19.f, ColumnW = W - 38.f;
+	int32 PerColumn = 1;
+	struct FTry { float Pixels; int32 Columns; };
+	for (const FTry Try : { FTry{ 15.5f, 1 }, FTry{ 15.5f, 2 }, FTry{ 14.5f, 2 }, FTry{ 13.5f, 2 }, FTry{ 12.5f, 2 }, FTry{ 11.5f, 2 }, FTry{ 10.5f, 2 } })
 	{
 		Rows.Reset();
-		Pixels = Try;
-		Step = Try * 1.28f;
+		Pixels = Try.Pixels;
+		Step = Pixels * 1.27f;
+		ColumnW = (W - 38.f - (Try.Columns - 1) * 18.f) / Try.Columns;
+		Intro = About.IsEmpty() ? TArray<FString>() : Wrap(About, W - 38.f, Pixels, 3);
 		for (const FSkillLine& Line : Lines)
 		{
 			const FLinearColor Color = Line.Mood == FSkillLine::EMood::Good ? Paint8(150, 240, 150) : Line.Mood == FSkillLine::EMood::Bad ? VioletColor : GoldColor;
-			const float Indent = Wide(Line.Label, Pixels, true) + 7.f;
+			const float Indent = Wide(Line.Label, Pixels, true) + 8.f;
 			// The first row starts after the label, the others at the left edge.
 			TArray<FString> Words;
 			Line.Text.ParseIntoArray(Words, TEXT(" "));
@@ -1147,34 +1266,43 @@ bool ABattleHUD::DrawSkillCard()
 			for (const FString& Word : Words)
 			{
 				const FString Longer = Row.IsEmpty() ? Word : Row + TEXT(" ") + Word;
-				if (!Row.IsEmpty() && Wide(Longer, Pixels) > W - 36.f - (bFirst ? Indent : 10.f))
+				if (!Row.IsEmpty() && Wide(Longer, Pixels) > ColumnW - (bFirst ? Indent : 12.f))
 				{
-					Rows.Add({ bFirst ? Line.Label : FString(), Row, Color, bFirst ? Indent : 10.f });
+					Rows.Add({ bFirst ? Line.Label : FString(), Row, Color, bFirst ? Indent : 12.f });
 					Row = Word;
 					bFirst = false;
 				}
 				else { Row = Longer; }
 			}
-			Rows.Add({ bFirst ? Line.Label : FString(), Row, Color, bFirst ? Indent : 10.f });
+			Rows.Add({ bFirst ? Line.Label : FString(), Row, Color, bFirst ? Indent : 12.f });
 		}
-		if (Rows.Num() * Step <= H - 66.f) { break; }
+		PerColumn = FMath::Max(1, FMath::FloorToInt((H - 50.f) / Step) - Intro.Num());
+		if (Rows.Num() <= PerColumn * Try.Columns) { break; }
 	}
+	if (Rows.Num() > PerColumn)
+	{
+		// Both columns about equally long, and no text is cut in two.
+		int32 Half = FMath::DivideAndRoundUp(Rows.Num(), 2);
+		while (Half < PerColumn && Rows.IsValidIndex(Half) && Rows[Half].Label.IsEmpty()) { ++Half; }
+		if (Rows.Num() - Half <= PerColumn) { PerColumn = Half; }
+	}
+	for (int32 i = 0; i < Intro.Num(); ++i) { Say(Intro[i], X + 20.f, Y + 39.f + i * Step, TextColor, Pixels); }
 	for (int32 i = 0; i < Rows.Num(); ++i)
 	{
-		const float RowY = Y + 53.f + i * Step;
-		Say(Rows[i].Label, X + 18.f, RowY, Rows[i].Color, Pixels, 0.f, true);
-		Say(Rows[i].Text, X + 18.f + Rows[i].Indent, RowY, TextColor, Pixels);
+		const float RowX = X + 20.f + (i / PerColumn) * (ColumnW + 18.f), RowY = Y + 40.f + (Intro.Num() + i % PerColumn) * Step;
+		Say(Rows[i].Label, RowX, RowY, Rows[i].Color, Pixels, 0.f, true);
+		Say(Rows[i].Text, RowX + Rows[i].Indent, RowY, TextColor, Pixels);
 	}
 	return true;
 }
 
 void ABattleHUD::DrawLog()
 {
-	if (DrawSkillCard() || !GM->Stage().bShowBattleLog) { return; }
+	if (!GM->Stage().bShowBattleLog) { return; }
 	const TArray<FString>& Lines = GM->Battle.Log;
-	constexpr float X = 966.f, Y = 426.f, W = 306.f, H = 273.f;
+	constexpr float X = 968.f, Y = BottomY, W = 304.f, H = BottomH;
 	Panel(TEXT("navy"), X, Y, W, H, 22.f);
-	Say(TEXT("Battle log"), X + W * 0.5f, Y + 10.f, GoldColor, 14.f, 0.5f, true);
+	Say(TEXT("Battle log"), X + W * 0.5f, Y + 9.f, GoldColor, 14.f, 0.5f, true);
 	// The newest lines that fit. A long line takes two rows.
 	struct FRow { FString Text; FLinearColor Color; };
 	TArray<FRow> Rows;
@@ -1184,11 +1312,11 @@ void ABattleHUD::DrawLog()
 		const bool bBad = Line.StartsWith(TEXT("EDGE")) || Line.StartsWith(TEXT("Blocked")) || Line.StartsWith(TEXT("Drained")) || Line.StartsWith(TEXT("Repelled")) || Line.StartsWith(TEXT("Dodged")) || Line.StartsWith(TEXT("BREAK"));
 		const bool bDetail = Line.StartsWith(TEXT(" "));
 		const FLinearColor Color = bBad ? RedColor : Line.Contains(TEXT("gains Poise")) ? GoldColor : bDetail ? DimColor : TextColor;
-		const TArray<FString> Parts = Wrap(Line, W - (bDetail ? 42.f : 32.f), 12.5f, 2);
-		if (Rows.Num() + Parts.Num() > 13) { break; }
+		const TArray<FString> Parts = Wrap(Line, W - (bDetail ? 42.f : 32.f), 13.f, 2);
+		if (Rows.Num() + Parts.Num() > 7) { break; }
 		for (int32 k = Parts.Num() - 1; k >= 0; --k) { Rows.Insert({ (bDetail || k > 0 ? TEXT("   ") : TEXT("")) + Parts[k], Color }, 0); }
 	}
-	for (int32 i = 0; i < Rows.Num(); ++i) { Say(Rows[i].Text, X + 16.f, Y + 32.f + i * 17.6f, Rows[i].Color, 12.5f); }
+	for (int32 i = 0; i < Rows.Num(); ++i) { Say(Rows[i].Text, X + 16.f, Y + 31.f + i * 18.f, Rows[i].Color, 13.f); }
 }
 
 void ABattleHUD::DrawResult()
@@ -1281,6 +1409,47 @@ void ABattleHUD::DrawEffect(const ABattleGameMode::FEffect& Effect)
 	const bool bHit = Effect.Fx.Kind == EFxKind::Hit;
 	FLinearColor Color = bHit ? TypeColor(Effect.Fx.Type) : Effect.Fx.Kind == EFxKind::Heal ? Paint8(120, 255, 130) : Effect.Fx.Kind == EFxKind::Buff ? GoldColor : Effect.Fx.Kind == EFxKind::Debuff ? Paint8(170, 80, 240) : Paint8(140, 200, 255);
 
+	const ABattleGameMode::FSkillShow* Show = Effect.Fx.Kind == EFxKind::Guard ? nullptr : GM->Shows.Find(Effect.Fx.Skill);
+	UTexture2D* Sheet = Show ? GM->Picture(TEXT("Fx/skills/") + Effect.Fx.Skill) : nullptr;
+	if (Sheet && (Effect.Age >= 0.f || !Show->bFly))
+	{
+		// This skill has pictures of its own: 4 x 3, with the ground 10 pixels above the bottom.
+		const float T = Effect.Age / Show->Life;
+		if (T < 0.f || T >= 1.f) { return; }
+		const float Dot = 8.f / 9.f * GM->Stage().FighterSize;
+		float W = Sheet->GetSizeX() / 4.f * Dot, H = Sheet->GetSizeY() / 3.f * Dot;
+		FVector2D Base = Feet;
+		if (Show->bAll)
+		{
+			// One picture for everybody it reaches, drawn by the first of them.
+			TSet<int32> Reached;
+			for (const ABattleGameMode::FEffect& Other : GM->Effects)
+			{
+				if (Other.Act != Effect.Act || Other.Fx.Skill != Effect.Fx.Skill || !Units.IsValidIndex(Other.Fx.Unit) || Units[Other.Fx.Unit].bEnemy != Units[Effect.Fx.Unit].bEnemy) { continue; }
+				if (Reached.Num() == 0 && &Other != &Effect) { return; }
+				Reached.Add(Other.Fx.Unit);
+			}
+			Base = FVector2D::ZeroVector;
+			float Tall = 0.f;
+			for (const int32 One : Reached) { Base += UnitPos(One) + UnitSize(One) * FVector2D(0.5f, 1.f); Tall = FMath::Max(Tall, static_cast<float>(UnitSize(One).Y)); }
+			const float Grow = FMath::Clamp(Tall / 215.f, 1.f, 1.25f);
+			W *= Grow;
+			H *= Grow;
+			Base = Base / FMath::Max(1, Reached.Num()) + FVector2D(0.f, 8.f);
+		}
+		else
+		{
+			const float Grow = FMath::Clamp(Size.Y / 188.f, 0.75f, 1.65f);   // the pictures fit a person; a giant gets a bigger one
+			W *= Grow;
+			H *= Grow;
+			if (bHit) { Base.X += FRandomStream(Effect.Seed).FRandRange(-0.08f, 0.08f) * Size.X; }
+		}
+		Color.A = 0.14f * FMath::Square(1.f - T);
+		Soft(Base, W * 0.42f, W * 0.1f, Color, true);
+		const float Under = 10.f * H / (Sheet->GetSizeY() / 3.f);
+		DrawFrame(Sheet, 4, 3, FMath::Min(11, FMath::FloorToInt(T * 12.f)), Base.X - W * 0.5f, Base.Y + Under - H, W, H, FLinearColor::White);
+		return;
+	}
 	if (Effect.Age < 0.f)
 	{
 		// A spell flies from the caster to the target.
@@ -1299,7 +1468,7 @@ void ABattleHUD::DrawEffect(const ABattleGameMode::FEffect& Effect)
 	const float T = Effect.Age / Life;
 	if (T >= 1.f) { return; }
 	const float Tier = !bHit ? 1.f : Effect.Fx.Tier == ETier::Small ? 0.85f : Effect.Fx.Tier == ETier::Heavy ? 1.3f : Effect.Fx.Tier >= ETier::Ultra ? 1.7f : 1.f;
-	const float W = 128.f * ABattleGameMode::PixelSize * Tier * FMath::Clamp(Size.Y / 150.f, 0.85f, 1.45f);
+	const float W = 128.f * ABattleGameMode::PixelSize * Tier * FMath::Clamp(Size.Y / 150.f, 0.85f, 1.7f);
 	const FString Name = FxName(Effect.Fx);
 	// Flames, ice, lightning and light stand on the ground; the others are around the body.
 	const bool bGround = Name == TEXT("fire") || Name == TEXT("ice") || Name == TEXT("electric") || Name == TEXT("light") || Name == TEXT("heal") || Name == TEXT("buff");

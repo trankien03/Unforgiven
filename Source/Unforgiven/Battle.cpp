@@ -721,6 +721,7 @@ void FBattle::AddFx(int32 Unit, EFxKind Kind, EDmg Type, ETier Tier)
 	New.Kind = Kind;
 	New.Type = Type;
 	New.Tier = Tier;
+	New.Skill = ShowSkill;
 }
 
 void FBattle::TickStartOfTurn(int32 UnitIndex)
@@ -838,7 +839,10 @@ EEdgeResult FBattle::ExecuteSkill(int32 Actor, const FSkillDef& Skill, int32 Tar
 	FCombatant& Unit = Units[Actor];
 	LastActor = Actor;
 	++LastAct.Count;
+	LastAct.Id = Skill.Id;
 	LastAct.Name = Skill.Name;
+	const TGuardValue<FString> Showing(ShowSkill, Skill.Id);
+	const int32 OldFx = Fx.Num();
 	LastAct.Type = Skill.Type;
 	LastAct.bWeapon = bIsAttack || (Skill.Kind == ESkillKind::Damage && (Skill.Type == EDmg::Slash || Skill.Type == EDmg::Pierce || Skill.Type == EDmg::Blunt || Skill.Type == EDmg::None));
 	LastAct.bBig = Skill.bBurst || Skill.bTelegraph || Skill.Has(TEXT("once"));
@@ -1010,6 +1014,11 @@ EEdgeResult FBattle::ExecuteSkill(int32 Actor, const FSkillDef& Skill, int32 Tar
 		break;
 	}
 
+	// Skills such as Analyze change nothing you can see, but they have a picture too.
+	if (Skill.Kind != ESkillKind::Damage && Fx.Num() == OldFx)
+	{
+		for (int32 Index : Targets) { AddFx(Index, Units[Index].bEnemy == Unit.bEnemy ? EFxKind::Buff : EFxKind::Debuff); }
+	}
 	if (Skill.Has(TEXT("stealfocus")))
 	{
 		for (int32 Index : Targets)

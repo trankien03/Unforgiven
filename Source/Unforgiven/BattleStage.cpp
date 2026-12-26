@@ -14,12 +14,13 @@
 ABattleStage::ABattleStage()
 {
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
-	PartyOfFour = { FromLayout(500, 238), FromLayout(404, 284), FromLayout(566, 324), FromLayout(474, 402) };   // right of the big portrait and what it holds
-	PartyOfFive = { FromLayout(492, 234), FromLayout(402, 262), FromLayout(574, 300), FromLayout(430, 392), FromLayout(514, 408) };
-	Boss = FromLayout(806, 400);
-	EnemyGroup = { FromLayout(676, 246), FromLayout(806, 318), FromLayout(684, 396), FromLayout(860, 232), FromLayout(862, 402) };
-	TwoHelpers = { FromLayout(654, 262), FromLayout(676, 396) };
-	ThreeHelpers = { FromLayout(648, 232), FromLayout(704, 318), FromLayout(654, 404) };
+	// The field is between the turn order (y 74) and the panels (y 528). The portrait box covers x < 250 below y 330.
+	PartyOfFour = { FromLayout(505, 420), FromLayout(606, 492), FromLayout(396, 492), FromLayout(298, 420) };
+	PartyOfFive = { FromLayout(484, 404), FromLayout(640, 452), FromLayout(388, 492), FromLayout(296, 404), FromLayout(526, 503) };
+	Boss = FromLayout(866, 494);
+	EnemyGroup = { FromLayout(764, 380), FromLayout(932, 474), FromLayout(750, 507), FromLayout(1060, 503), FromLayout(1160, 470) };
+	TwoHelpers = { FromLayout(730, 503), FromLayout(1008, 503) };
+	ThreeHelpers = { FromLayout(712, 503), FromLayout(1018, 503), FromLayout(1130, 503) };
 }
 
 namespace
@@ -176,7 +177,7 @@ void ABattleStage::BuildPreview()
 		{
 			UTexture* Texture = nullptr;
 			Part->GetMaterial(0)->GetTextureParameterValue(FName(TEXT("SlateUI")), Texture);
-			const double Scale = 4.0 / 3.0 * FighterSize * (bEnemy && Unit && Unit->bPerson ? 1.5 : 1.0);   // the same sizes as in the game
+			const double Scale = FighterSize * UnitsPerPixel(Texture ? Texture->GetSurfaceHeight() : 228, !bEnemy || (Unit && Unit->bPerson), bEnemy);   // the same sizes as in the game
 			Info.Size = Texture ? FVector2D(Texture->GetSurfaceWidth(), Texture->GetSurfaceHeight()) * Scale : FVector2D(100.0, 150.0);
 			Info.Under = 10.0 * Scale;
 		}

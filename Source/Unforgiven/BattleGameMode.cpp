@@ -54,6 +54,7 @@ void ABattleGameMode::BeginPlay()
 		LoadArt(TEXT("ProtoData/Bust"), TEXT("Bust/"));
 		LoadArt(TEXT("ProtoData/Fx"), TEXT("Fx/"));
 		LoadFaces();
+		LoadShows();
 		LoadFonts();
 		UE_LOG(LogTemp, Log, TEXT("Unforgiven: loaded %d pictures."), Art.Num());
 	}
@@ -153,6 +154,24 @@ bool ABattleGameMode::LoadPicture(const FString& File, const FString& Name, int3
 			Art.Add(Key, Texture);
 		}
 	};
+	if (!Name.Contains(TEXT("/")) && Picture.SizeY <= 800)
+	{
+		// How much of the picture is painted: that is how big a monster is on the field.
+		FImage Seen;
+		Picture.CopyTo(Seen, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+		const TArrayView64<const FColor> All = static_cast<const FImage&>(Seen).AsBGRA8();
+		FIntRect Box(Seen.SizeX, Seen.SizeY, 0, 0);
+		for (int32 Y = 0; Y < Seen.SizeY; ++Y) { for (int32 X = 0; X < Seen.SizeX; ++X) { if (All[static_cast<int64>(Y) * Seen.SizeX + X].A > 40) { Box.Include(FIntPoint(X, Y)); } } }
+		UsedSize.Add(Name, FVector2D(FMath::Max(1, Box.Width()), FMath::Max(1, Box.Height())));
+	}
+	if ((Name.StartsWith(TEXT("Anim/")) && Picture.SizeY > ABattleStage::TallFrame * 6) || Name.StartsWith(TEXT("Fx/skills/")))
+	{
+		// The tall fighters have small pixels already: one of them is one screen pixel in a 1920 x 1080 window.
+		PixelArt.Add(Name);
+		Fine.Add(Name);
+		Keep(Picture, Name);
+		return true;
+	}
 	if (Picture.SizeY <= PixelArtHeight)
 	{
 		Picture.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
@@ -210,12 +229,50 @@ void ABattleGameMode::LoadSheets()
 		FString Name = It.Key();
 		Name.RemoveFromEnd(TEXT("@2"));
 		Name.RemoveFromEnd(TEXT("@4"));
-		if (Name.StartsWith(TEXT("Anim/")) && !Needed.Contains(Name)) { PixelArt.Remove(Name); It.RemoveCurrent(); }
+		if ((Name.StartsWith(TEXT("Anim/")) && !Needed.Contains(Name)) || Name.StartsWith(TEXT("Fx/skills/"))) { PixelArt.Remove(Name); Fine.Remove(Name); It.RemoveCurrent(); }
 	}
 	for (const FString& Name : Needed)
 	{
 		const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("ProtoData") / Name + TEXT(".png"));
 		if (!OwnPicture(Name) && !Art.Contains(Name) && FPaths::FileExists(File)) { LoadPicture(File, Name, 2100); }
+	}
+}
+
+void ABattleGameMode::LoadSkillSheet(const FString& Id)
+{
+	const FString Name = TEXT("Fx/skills/") + Id;
+	if (FApp::CanEverRender() && !OwnPicture(Name) && !Art.Contains(Name))
+	{
+		const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("ProtoData") / Name + TEXT(".png"));
+		if (FPaths::FileExists(File)) { LoadPicture(File, Name, 0); }
+	}
+}
+
+void ABattleGameMode::LoadShows()
+{
+	FString Text;
+	TSharedPtr<FJsonObject> Json;
+	FFileHelper::LoadFileToString(Text, *FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("ProtoData/skill_anims.json")));
+	Shows.Reset();
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Json) || !Json) { return; }   // without the file every skill plays like before
+	for (const auto& Pair : Json->Values)
+	{
+		const TSharedPtr<FJsonObject>* One;
+		const TArray<TSharedPtr<FJsonValue>> *Frames, *Seconds;
+		if (!Pair.Value->TryGetObject(One) || !(*One)->TryGetArrayField(TEXT("frames"), Frames) || !(*One)->TryGetArrayField(TEXT("seconds"), Seconds) || Frames->Num() == 0 || Frames->Num() != Seconds->Num()) { continue; }
+		FSkillShow Show;
+		for (int32 i = 0; i < Frames->Num(); ++i)
+		{
+			Show.Frames.Add(FMath::Clamp(static_cast<int32>((*Frames)[i]->AsNumber()), 0, 35));
+			Show.Seconds.Add(FMath::Clamp(static_cast<float>((*Seconds)[i]->AsNumber()), 0.01f, 2.f));
+		}
+		double Number = 0.0;
+		if ((*One)->TryGetNumberField(TEXT("hit"), Number)) { Show.Hit = FMath::Clamp(static_cast<float>(Number), 0.05f, 3.f); }
+		if ((*One)->TryGetNumberField(TEXT("life"), Number)) { Show.Life = FMath::Clamp(static_cast<float>(Number), 0.2f, 2.f); }
+		(*One)->TryGetStringField(TEXT("move"), Show.Move);
+		(*One)->TryGetBoolField(TEXT("all"), Show.bAll);
+		(*One)->TryGetBoolField(TEXT("fly"), Show.bFly);
+		Shows.Add(FString(Pair.Key), MoveTemp(Show));
 	}
 }
 
@@ -428,10 +485,10 @@ void ABattleGameMode::Tick(float DeltaSeconds)
 	for (FWaiting& One : Waiting) { One.Wait -= ShowSeconds; }
 	PlayActs();
 
-	// The big picture slides out before the next one slides in.
-	const bool bPartyTurn = Battle.IsPartyTurn() && Battle.Result == EBattleResult::Ongoing;
-	if (SpotIn <= 0.f) { SpotUnit = bPartyTurn ? Battle.Current : INDEX_NONE; }
-	SpotIn = FMath::Clamp(SpotIn + ShowSeconds * (bPartyTurn && SpotUnit == Battle.Current ? 4.5f : -7.f), 0.f, 1.f);
+	// The portrait slides out before the next one slides in.
+	const bool bTurn = Battle.Units.IsValidIndex(Battle.Current) && Battle.Result == EBattleResult::Ongoing;
+	if (SpotIn <= 0.f) { SpotUnit = bTurn ? Battle.Current : INDEX_NONE; }
+	SpotIn = FMath::Clamp(SpotIn + ShowSeconds * (bTurn && SpotUnit == Battle.Current ? 5.5f : -9.f), 0.f, 1.f);
 
 	for (const FPopup& Popup : Battle.Popups) { Waiting.Add({ Popup, HitDelay }); }
 	Battle.Popups.Reset();
@@ -452,18 +509,19 @@ void ABattleGameMode::Tick(float DeltaSeconds)
 		while (Taken(Float.Row)) { ++Float.Row; }
 	}
 	for (FEffect& Effect : Effects) { Effect.Age += ShowSeconds; }
-	Effects.RemoveAll([](const FEffect& Effect) { return Effect.Age > 1.f; });
+	Effects.RemoveAll([](const FEffect& Effect) { return Effect.Age > 2.f; });
 	for (const FFx& Fx : Battle.Fx)
 	{
 		// A few hits on one unit follow each other instead of sitting on top of each other.
 		int32 Before = 0;
-		for (const FEffect& Other : Effects) { Before += Other.Fx.Unit == Fx.Unit && Other.Age <= -HitDelay ? 1 : 0; }
+		for (const FEffect& Other : Effects) { Before += Other.Fx.Unit == Fx.Unit && Other.Act == SeenActs && Other.Age <= -HitDelay ? 1 : 0; }
 		if (Before >= 6) { continue; }
 		FEffect& Effect = Effects.AddDefaulted_GetRef();
 		Effect.Fx = Fx;
 		Effect.Age = -HitDelay - 0.09f * Before;
 		Effect.Seed = FMath::Rand();
 		Effect.From = Battle.LastActor;
+		Effect.Act = SeenActs;
 	}
 	Battle.Fx.Reset();
 
@@ -526,8 +584,12 @@ void ABattleGameMode::PlayActs()
 	FMotion& Motion = Motions[Battle.LastActor];
 	Motion.bWeapon = bWeapon;
 	Motion.Act = bBig ? -CutInSeconds : 0.f;   // after the band
-	HitDelay = (bBig ? CutInSeconds : 0.f) + (bWeapon ? 0.3f : 0.68f);
-	Pause = FMath::Max(Pause, bBig ? 2.7f : 1.2f);
+	Motion.Skill = Battle.LastAct.Id;
+	const FSkillShow* Show = Shows.Find(Battle.LastAct.Id);
+	if (Show) { LoadSkillSheet(Battle.LastAct.Id); }
+	const float Before = bBig ? CutInSeconds : 0.f;
+	HitDelay = Before + (Show ? Show->Hit + (Show->bFly ? FlightSeconds : 0.f) : bWeapon ? 0.3f : 0.68f);
+	Pause = FMath::Max(Pause, Show ? FMath::Max(HitDelay + Show->Life * 0.75f, Before + Show->Length()) + 0.1f : bBig ? 2.7f : 1.2f);
 	if (bBig)
 	{
 		CutIn.Unit = Battle.LastActor;
@@ -784,6 +846,24 @@ FString ABattleGameMode::HoveredDescription() const
 	return FString();
 }
 
+int32 ABattleGameMode::MenuRows(int32 Size) const
+{
+	return Menu == EMenu::Attune || Size <= 5 ? FMath::Max(1, Size) : FMath::DivideAndRoundUp(Size, 2);
+}
+
+float ABattleGameMode::UnitsPerPixel(const FCombatant& Unit) const
+{
+	const FString Sheet = TEXT("Anim/") + ArtNameFor(Unit);
+	const UTexture2D* Picture = Art.Contains(Sheet) || OwnPicture(Sheet) ? Sized(Sheet, 0.f) : nullptr;
+	return ABattleStage::UnitsPerPixel(Picture ? FMath::RoundToInt32(Picture->GetSizeY() / TexelsPerPixel(Sheet) / 6.f) : 228, Unit.Def->bPerson || !Unit.bEnemy, Unit.bEnemy) * Stage().FighterSize;
+}
+
+bool ABattleGameMode::IsTall(const FString& Sheet) const
+{
+	const UTexture2D* Own = OwnPicture(Sheet);
+	return Own ? Own->GetSurfaceHeight() > ABattleStage::TallFrame * 6 : Fine.Contains(Sheet);
+}
+
 void ABattleGameMode::HandleMenuKeys(const APlayerController* PC)
 {
 	int32 Size = 1;
@@ -798,7 +878,14 @@ void ABattleGameMode::HandleMenuKeys(const APlayerController* PC)
 	}
 
 	int32& Cursor = Menu == EMenu::Root ? RootIndex : Menu == EMenu::Target ? TargetCursor : ListIndex;
-	const EPress Press = ReadMenu(PC, Cursor, Size, Menu == EMenu::Target);
+	const int32 PerColumn = MenuRows(Size);
+	if (PerColumn < Size)
+	{
+		// Two columns: Left and Right go to the same line of the other one.
+		if (PC->WasInputKeyJustPressed(EKeys::Right) || PC->WasInputKeyJustPressed(EKeys::D)) { Cursor = Cursor < PerColumn ? FMath::Min(Cursor + PerColumn, Size - 1) : Cursor - PerColumn; }
+		if (PC->WasInputKeyJustPressed(EKeys::Left) || PC->WasInputKeyJustPressed(EKeys::A))  { Cursor = Cursor >= PerColumn ? Cursor - PerColumn : FMath::Min(Cursor + PerColumn, Size - 1); }
+	}
+	const EPress Press = ReadMenu(PC, Cursor, Size, Menu == EMenu::Target && PerColumn >= Size);
 	if (Press == EPress::Confirm)   { Confirm(); }
 	else if (Press == EPress::Back) { Back(); }
 }
@@ -1039,10 +1126,122 @@ void ABattleGameMode::RunSimulation(int32 Count, const FString& OnlyEncounter)
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")), *SimFile());
 }
 
+/** For screenshots: one skill, stopped at one moment. Nothing happens to anybody. */
+void ABattleGameMode::ShowTestSkill()
+{
+	const FSkillDef* Skill = Db.Skill(TestSkill);
+	const FSkillShow* Show = Shows.Find(TestSkill);
+	if (!Skill || !Show) { return; }
+	LoadSkillSheet(TestSkill);
+	int32 Actor = Battle.Current;
+	for (int32 i = 0; i < Battle.Units.Num(); ++i)
+	{
+		const FCombatant& Unit = Battle.Units[i];
+		bool bKnows = Unit.bEnemy && Unit.Def->Skills.Contains(TestSkill);
+		for (const auto& Phase : Unit.Def->Phases) { bKnows |= Unit.bEnemy && Phase.Skills.Contains(TestSkill); }
+		if (bKnows) { Actor = i; break; }
+	}
+	Motions[Actor].Skill = TestSkill;
+	Motions[Actor].bWeapon = true;
+	Motions[Actor].Act = TestTime;
+	const bool bFoes = Skill->Target == ETarget::Enemy || Skill->Target == ETarget::AllEnemies || Skill->Target == ETarget::RandomEnemies;
+	const bool bMany = Skill->Target == ETarget::AllEnemies || Skill->Target == ETarget::AllAllies;
+	Effects.Reset();
+	for (int32 i = 0; i < Battle.Units.Num(); ++i)
+	{
+		const FCombatant& Unit = Battle.Units[i];
+		if (Unit.bReserve || (Unit.bEnemy != Battle.Units[Actor].bEnemy) != bFoes || (Skill->Target == ETarget::Self && i != Actor)) { continue; }
+		FEffect& Effect = Effects.AddDefaulted_GetRef();
+		Effect.Fx.Unit = i;
+		Effect.Fx.Skill = TestSkill;
+		Effect.Fx.Kind = Skill->Kind == ESkillKind::Damage ? EFxKind::Hit : bFoes ? EFxKind::Debuff : EFxKind::Buff;
+		Effect.Fx.Type = Skill->Type;
+		Effect.Age = TestTime - Show->Hit - (Show->bFly ? FlightSeconds : 0.f);
+		Effect.From = Actor;
+		if (!bMany) { break; }
+	}
+}
+
 void ABattleGameMode::UpdateShots(float DeltaSeconds)
 {
 	if (!bShots)
 	{
+		return;
+	}
+	// -ShotTour=boss/menu,patrol/skills=2@isel,boss/target,boss/frame=14: many pictures in one start.
+	// After the fight comes what to show, then whose turn it has to be. frame = everybody shows that frame of the sheet, field = no panels, last = the boss in its last form.
+	FString Tour;
+	if (FParse::Value(FCommandLine::Get(), TEXT("ShotTour="), Tour, false))
+	{
+		static int32 Stop = -1;
+		static bool bReady = false, bTaken = false;
+		static float Still = 0.f;
+		TArray<FString> Stops;
+		Tour.ParseIntoArray(Stops, TEXT(","));
+		ShotClock += DeltaSeconds;
+		if (Stop < 0 || (bTaken && Still > 0.15f) || ShotClock > 25.f)
+		{
+			if (++Stop >= Stops.Num()) { bShots = false; GEngine->Exec(GetWorld(), TEXT("quit")); return; }
+			const FString Fight = Stops[Stop].Left(Stops[Stop].Find(TEXT("/")));
+			StartEncounter(FMath::Max(0, Db.Encounters.IndexOfByPredicate([&Fight](const FEncounterDef& One) { return One.Id == Fight; })));
+			Battle.bAutoParty = bReady = bTaken = false;
+			TestFrame = -1;
+			TestSkill.Reset();
+			bFieldOnly = false;
+			ShotClock = Still = 0.f;
+			return;
+		}
+		Still += DeltaSeconds;
+		if (!TestSkill.IsEmpty()) { ShowTestSkill(); }
+		if (bTaken || !Battle.bAwaitingInput) { return; }
+		FString What, Who, Number;
+		Stops[Stop].Split(TEXT("/"), nullptr, &What);
+		What.Split(TEXT("@"), &What, &Who);
+		if (!Who.IsEmpty() && Battle.Units[Battle.Current].Def->Id != Who)
+		{
+			FActionChoice Next;
+			const int32 Resting = Battle.Units.IndexOfByPredicate([&Who](const FCombatant& Unit) { return Unit.bReserve && Unit.Def->Id == Who; });
+			Next.Type = Resting != INDEX_NONE && !Battle.bSwapped ? EActionType::Swap : EActionType::Defend;   // somebody who rests comes in
+			Next.SwapWith = Resting;
+			Battle.Submit(Next);
+			Pause = 0.f;
+			return;
+		}
+		if (!bReady)
+		{
+			bReady = true;
+			Still = 0.f;
+			What.Split(TEXT("="), &What, &Number);
+			const int32 Pick = FCString::Atoi(*Number);
+			if (What == TEXT("frame")) { TestFrame = Pick; }
+			if (What == TEXT("field")) { bFieldOnly = true; }
+			if (What == TEXT("act"))   // act=wildfire:700 = that skill, 700 milliseconds after it starts
+			{
+				FString Moment;
+				Number.Split(TEXT(":"), &TestSkill, &Moment);
+				TestTime = FCString::Atoi(*Moment) / 1000.f;
+				bFieldOnly = true;
+			}
+			if (What == TEXT("last"))
+			{
+				for (FCombatant& Unit : Battle.Units) { if (Unit.bEnemy && Unit.Def->Phases.Num() > 0) { Unit.HP = Unit.MaxHP * 2 / 5; Unit.Phase = Number.IsEmpty() ? Unit.Def->Phases.Num() - 1 : FMath::Clamp(Pick, 0, Unit.Def->Phases.Num() - 1); } }   // last=0: the first of its other forms
+			}
+			if (What == TEXT("skills") || What == TEXT("skilltarget")) { Menu = EMenu::Skills; ListIndex = FMath::Clamp(Pick, 0, FMath::Max(0, SkillList().Num() - 1)); }
+			if (What == TEXT("target")) { RootIndex = 0; }
+			if (What == TEXT("item")) { Menu = EMenu::Items; }
+			if (What == TEXT("burst")) { Battle.Units[Battle.Current].Focus = 3; RootIndex = FMath::Max(0, RootOptions().Find(TEXT("Burst"))); Confirm(); }
+			if (What == TEXT("target") || What == TEXT("skilltarget")) { Confirm(); }
+		}
+		if (Still < 0.8f) { return; }
+		FString Name = TEXT("ProtoShots");
+		FParse::Value(FCommandLine::Get(), TEXT("ShotFolder="), Name);
+		const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Name);
+		IFileManager::Get().MakeDirectory(*Folder, true);
+		FString File = Stops[Stop];
+		for (const TCHAR* Sign : { TEXT("/"), TEXT("="), TEXT("@"), TEXT(":") }) { File.ReplaceInline(Sign, TEXT("_")); }
+		FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("%02d_%s.png"), Stop, *File), true, false);
+		bTaken = true;
+		Still = 0.f;
 		return;
 	}
 	// -ShotHit: play by itself and take the 4 pictures while the first screen shake runs, 4 frames apart.

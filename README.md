@@ -77,7 +77,9 @@ Each action spends 1 **Edge**. When your Edge runs out, your turn ends. A charac
 
 ### Actions
 
-![The action menu, the party cards and the card of the selected action](Docs/actions.webp)
+![Wren's turn: her portrait and the action menu, the party's status, and the battle log](Docs/actions.webp)
+
+The panel at the bottom left is the menu of the character whose turn it is. Beside it are the party's HP, SP, Focus and Edge, and the battle log. The plates on the right show each enemy's HP, Guard, Edge and known weaknesses.
 
 | Action | What it does |
 |---|---|
@@ -110,7 +112,7 @@ The shields on an enemy are its **Guard**. A hit on a weakness removes 1, and Bl
 
 ### Poise
 
-![Isel dodges the wolf's second hit (MISS) and gains Poise](Docs/poise.webp)
+![Wren dodges the wolf's bite (MISS)](Docs/poise.webp)
 
 Hitting a weakness, dodging, or blocking an attack gives a 75% chance of **Poise**. It adds 50% Evade, and your next attack is a sure critical hit. Party members, elites and bosses can have it.
 
@@ -122,7 +124,9 @@ When a boss shows **CHARGING**, or an enemy uses **Empower**, a huge hit comes n
 
 ### Skills
 
-![Isel's 8 skills, and the card of the selected one](Docs/skills.webp)
+![Isel's 8 skills, her status, and what the selected skill does](Docs/skills.webp)
+
+While you choose a skill, the party and the log make room for that character's status and the full details of the skill: targets, hits, power, extra effects and cost.
 
 - Each character has 8 skill slots, and passive skills use a slot too. The game fills the slots by itself.
 - **Unique** skills unlock from Lv 61. The final ones work once per battle.

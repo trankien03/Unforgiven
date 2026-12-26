@@ -109,6 +109,7 @@ struct FFx
 	EFxKind Kind = EFxKind::Hit;
 	EDmg Type = EDmg::None;
 	ETier Tier = ETier::Normal;
+	FString Skill;   // the skill it belongs to; empty for poison, items and so on
 };
 
 /** One line of a skill card: "Hits" + "3, plus up to 2 more". */
@@ -200,7 +201,7 @@ public:
 	struct FLastAct
 	{
 		int32 Count = 0;
-		FString Name;
+		FString Id, Name;
 		EDmg Type = EDmg::None;
 		bool bWeapon = false;   // swings a weapon; everything else is cast
 		bool bBig = false;      // a Burst, a final skill or a telegraphed attack: gets the big picture band
@@ -224,6 +225,7 @@ private:
 	void SetShape(int32 Index, int32 NewPhase, int32 NewStance);
 	void CheckPhase(int32 Index);
 	void AddFx(int32 Unit, EFxKind Kind, EDmg Type = EDmg::None, ETier Tier = ETier::Normal);
+	FString ShowSkill;   // the skill being used now, for AddFx
 	void Execute(const FActionChoice& Choice);
 	EEdgeResult ExecuteSkill(int32 Actor, const FSkillDef& Skill, int32 Target, bool bIsAttack);
 	EEdgeResult DoDamage(int32 Actor, const FSkillDef& Skill, const TArray<int32>& Targets);
